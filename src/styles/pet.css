@@ -96,8 +96,11 @@ html, body {
   cursor: pointer;
   transition: background .15s, color .15s, transform .15s;
 }
+/* 皮肤自带的按钮图标 */
+.tb-img { width: 20px; height: 20px; object-fit: contain; pointer-events: none; }
 .tb-btn:hover { background: #FFE8D6; color: #C4703F; transform: scale(1.08); }
 .tb-btn:active { transform: scale(.94); }
+.tb-btn:focus { outline: none; }
 .tb-btn[data-id="exit"]:hover, .tb-btn.confirm { background: #FFE1E4; color: #D0546A; }
 
 .tb-btn .tip {

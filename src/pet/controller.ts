@@ -1,9 +1,9 @@
 // 动作状态机：按优先级播放、打断、排队
-import type { ActionName } from './actions';
+import type { ActionName, AnyAction } from './actions';
 import type { PetRenderer } from './renderer';
 
 export interface ActionRequest {
-  action: ActionName;
+  action: AnyAction;
   priority: number;
   /** 被打断或排不上时是否排队等待（吃饭、提醒等），否则直接丢弃 */
   queueable?: boolean;
@@ -35,7 +35,7 @@ export class Controller {
   get busy() {
     return this.current !== null;
   }
-  get currentAction() {
+  get currentAction(): AnyAction {
     return this.current?.action ?? this.baseAction;
   }
 

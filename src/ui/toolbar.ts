@@ -28,7 +28,11 @@ export class Toolbar {
         const b = document.createElement('button');
         b.className = 'tb-btn';
         b.dataset.id = it.id;
-        b.innerHTML = `${it.icon}<span class="tip">${it.label}</span>`;
+        b.innerHTML = it.icon;
+        const tip = document.createElement('span');
+        tip.className = 'tip';
+        tip.textContent = it.label; // 皮肤提供的名字按纯文本显示
+        b.appendChild(tip);
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           it.onClick();

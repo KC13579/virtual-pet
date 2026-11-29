@@ -1,6 +1,6 @@
 // 序列帧皮肤渲染器：按需加载图片，用完释放，保持低内存
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { resolveAction, type ActionName } from '../actions';
+import { resolveAction, type ActionName, type AnyAction } from '../actions';
 import type { Anchors, PetRenderer } from '../renderer';
 import type { SkinActionInfo, SkinInfo } from '../../shared/types';
 
@@ -23,7 +23,7 @@ export class SpriteRenderer implements PetRenderer {
   private img: HTMLImageElement;
   private sheetEl: HTMLDivElement;
   private timer = 0;
-  private current: ActionName = 'idle';
+  private current: AnyAction = 'idle';
   private currentKey = 'idle';
   /** 当前这个待机动作从什么时候开始播（眨眼不会重置它） */
   private idleSince = 0;
@@ -31,7 +31,7 @@ export class SpriteRenderer implements PetRenderer {
   private cache = new Map<string, HTMLImageElement[]>();
   private k: number; // 帧像素 → 显示像素
 
-  constructor(private skin: SkinInfo) {
+  constructor(readonly skin: SkinInfo) {
     const [fw, fh] = skin.frameSize;
     this.width = skin.displayWidth;
     this.height = Math.round((skin.displayWidth * fh) / fw);
@@ -47,7 +47,7 @@ export class SpriteRenderer implements PetRenderer {
     this.el.append(this.img, this.sheetEl);
   }
 
-  has(a: ActionName) {
+  has(a: AnyAction) {
     return !!this.skin.actions[a];
   }
 
@@ -95,7 +95,7 @@ export class SpriteRenderer implements PetRenderer {
     return pool[pool.length - 1];
   }
 
-  play(action: ActionName): number | null {
+  play(action: AnyAction): number | null {
     const a = resolveAction(action, (x) => this.has(x));
     this.current = a;
     if (a !== 'idle') return this.playKey(a, a);
@@ -104,13 +104,13 @@ export class SpriteRenderer implements PetRenderer {
   }
 
   /** 播放某个动作文件夹（key 可以是 idle 的变体） */
-  private playKey(key: string, a: ActionName): number | null {
+  private playKey(key: string, a: AnyAction): number | null {
     this.currentKey = key;
     clearInterval(this.timer);
     this.release(key);
     const info = this.info(key)!;
-    const fps = info.fps ?? DEFAULT_FPS[a] ?? 10;
-    const loop = info.loop ?? LOOPING.has(a);
+    const fps = info.fps ?? DEFAULT_FPS[a as ActionName] ?? 10;
+    const loop = info.loop ?? LOOPING.has(a as ActionName);
     const n = info.sheet ? info.sheetFrames : info.frames.length;
     const isIdle = a === 'idle' && this.idleKeys().length > 1;
     let i = 0;

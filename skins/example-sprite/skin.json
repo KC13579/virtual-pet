@@ -32,7 +32,37 @@
       300
     ]
   },
+  "interactions": [
+    {
+      "id": "spin",
+      "label": "转圈圈",
+      "icon": "icons/spin.svg",
+      "action": "spin",
+      "bubble": [
+        "转呀转～",
+        "{name}转晕啦～"
+      ]
+    }
+  ],
+  "snacks": [
+    {
+      "id": "strawberry",
+      "label": "草莓",
+      "icon": "icons/strawberry.svg",
+      "action": "snack_strawberry",
+      "bubble": [
+        "草莓！酸酸甜甜～"
+      ]
+    }
+  ],
+  "hideDefaultSnacks": false,
   "actions": {
+    "spin": {
+      "fps": 10
+    },
+    "snack_strawberry": {
+      "fps": 5
+    },
     "idle": {
       "fps": 4
     },

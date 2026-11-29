@@ -6,6 +6,9 @@ export type ActionName =
   | 'eat_meal' | 'drink' | 'snack' | 'snack_fish' | 'snack_stick' | 'snack_cookie' | 'full'
   | 'remind' | 'peek' | 'peek_retreat' | 'wave_bye' | 'run' | 'jump_back' | 'talk';
 
+/** 标准动作名，或皮肤自定义的动作名（专属互动 / 零食） */
+export type AnyAction = ActionName | (string & {});
+
 /** 缺少某动作时依次尝试的替代动作，最终都会落到 idle */
 export const FALLBACK: Partial<Record<ActionName, ActionName[]>> = {
   snack_fish: ['snack'],
@@ -17,9 +20,9 @@ export const FALLBACK: Partial<Record<ActionName, ActionName[]>> = {
   wake: [],
 };
 
-export function resolveAction(name: ActionName, has: (a: ActionName) => boolean): ActionName {
+export function resolveAction(name: AnyAction, has: (a: AnyAction) => boolean): AnyAction {
   if (has(name)) return name;
-  for (const alt of FALLBACK[name] ?? []) if (has(alt)) return alt;
+  for (const alt of FALLBACK[name as ActionName] ?? []) if (has(alt)) return alt;
   return 'idle';
 }
 

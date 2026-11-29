@@ -53,6 +53,16 @@ export interface SkinActionInfo {
   weight: number | null;
 }
 
+/** 皮肤专属的互动 / 零食按钮 */
+export interface SkinExtra {
+  id: string;
+  label: string;
+  /** 图标的绝对路径，没有就用默认图标 */
+  icon: string | null;
+  action: string;
+  bubble: string[];
+}
+
 export interface SkinInfo {
   id: string;
   dir: string;
@@ -67,6 +77,9 @@ export interface SkinInfo {
   preview: string | null;
   errors: string[];
   warnings: string[];
+  interactions: SkinExtra[];
+  snacks: SkinExtra[];
+  hideDefaultSnacks: boolean;
 }
 
 export interface AppInfo { debug: boolean; version: string; platform: string; data_dir: string }

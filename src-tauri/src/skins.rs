@@ -51,6 +51,90 @@ pub struct SkinInfo {
     pub preview: Option<String>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
+    /// 皮肤专属的互动按钮（显示在功能栏「互动」里）
+    pub interactions: Vec<SkinExtra>,
+    /// 皮肤额外提供的零食（显示在功能栏「投食」里）
+    pub snacks: Vec<SkinExtra>,
+    /// 隐藏内置的小鱼干 / 猫条 / 小饼干
+    pub hide_default_snacks: bool,
+}
+
+/// 皮肤专属的互动或零食按钮
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinExtra {
+    pub id: String,
+    pub label: String,
+    /// 图标的绝对路径；没有就用默认图标
+    pub icon: Option<String>,
+    /// 点击后播放的动作（actions 里的文件夹名）
+    pub action: String,
+    /// 随机说的一句话（可以为空）
+    pub bubble: Vec<String>,
+}
+
+pub const MAX_INTERACTIONS: usize = 6;
+pub const MAX_EXTRA_SNACKS: usize = 3;
+
+/// 动作名 / 按钮 id 只允许小写字母、数字和下划线
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// 解析 skin.json 里的 "interactions" 或 "snacks" 列表
+fn parse_extras(v: &Value, key: &str, kind: &str, max: usize, dir: &Path, s: &mut SkinInfo) -> Vec<SkinExtra> {
+    let Some(list) = v.get(key) else { return vec![] };
+    let Some(list) = list.as_array() else {
+        s.warnings.push(format!("skin.json 里的 \"{key}\" 应该是一个列表 [ ... ]，已忽略"));
+        return vec![];
+    };
+    let mut out: Vec<SkinExtra> = Vec::new();
+    for (i, item) in list.iter().enumerate() {
+        let n = i + 1;
+        let label = item.get("label").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let shown = if label.is_empty() { format!("第 {n} 个{kind}") } else { format!("{kind}「{label}」") };
+        if out.len() >= max {
+            s.warnings.push(format!("{kind}最多 {max} 个，{shown} 及之后的已忽略"));
+            break;
+        }
+        let action = item.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = item.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| action.clone());
+        if label.is_empty() {
+            s.warnings.push(format!("{shown}缺少 \"label\"（按钮上显示的名字），已忽略"));
+            continue;
+        }
+        if !is_valid_name(&action) {
+            s.warnings.push(format!("{shown}的 \"action\" 要填动作文件夹名（小写字母、数字、下划线），已忽略"));
+            continue;
+        }
+        if !s.actions.contains_key(&action) {
+            s.warnings.push(format!("{shown}用到的动作 {action} 不存在（需要 actions/{action}/ 文件夹），已忽略"));
+            continue;
+        }
+        if !is_valid_name(&id) || out.iter().any(|e| e.id == id) {
+            s.warnings.push(format!("{shown}的 \"id\" 重复或格式不对，已忽略"));
+            continue;
+        }
+        let icon = match item.get("icon").and_then(Value::as_str) {
+            Some(rel) => {
+                let p = dir.join(rel);
+                if p.is_file() && ["png", "webp", "svg"].contains(&ext_of(&p).as_str()) {
+                    Some(p.to_string_lossy().into_owned())
+                } else {
+                    s.warnings.push(format!("{shown}的图标 {rel} 找不到或格式不支持（png / webp / svg），先用默认图标"));
+                    None
+                }
+            }
+            None => None,
+        };
+        let bubble = match item.get("bubble") {
+            Some(Value::String(t)) => vec![t.clone()],
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+            _ => vec![],
+        };
+        out.push(SkinExtra { id, label, icon, action, bubble });
+    }
+    out
 }
 
 /// 扫描若干个根目录，每个含 skin.json 的子文件夹就是一个皮肤
@@ -248,9 +332,16 @@ pub fn load(dir: &Path) -> SkinInfo {
     if !s.actions.contains_key("idle") {
         s.errors.insert(0, "找不到必需的动作 idle（需要 actions/idle/ 文件夹，至少放 1 张图）".into());
     }
+    s.interactions = parse_extras(&v, "interactions", "专属互动", MAX_INTERACTIONS, dir, &mut s);
+    s.snacks = parse_extras(&v, "snacks", "零食", MAX_EXTRA_SNACKS, dir, &mut s);
+    s.hide_default_snacks = v.get("hideDefaultSnacks").and_then(Value::as_bool).unwrap_or(false);
+
+    let used: Vec<String> = s.interactions.iter().chain(s.snacks.iter()).map(|e| e.action.clone()).collect();
     for name in s.actions.keys() {
-        if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) {
-            s.warnings.push(format!("不认识的动作名「{name}」，它不会被用到（检查一下拼写？）"));
+        if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) && !used.contains(name) {
+            s.warnings.push(format!(
+                "不认识的动作名「{name}」，它不会被用到（拼写有误？或者忘了在 interactions / snacks 里用它？）"
+            ));
         }
     }
     s
@@ -258,7 +349,8 @@ pub fn load(dir: &Path) -> SkinInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::is_idle_variant;
+    use super::{is_idle_variant, load};
+    use std::path::Path;
 
     #[test]
     fn idle_variant_names() {
@@ -268,5 +360,16 @@ mod tests {
         assert!(!is_idle_variant("idle_"));
         assert!(!is_idle_variant("idle_two-b"));
         assert!(!is_idle_variant("idler"));
+    }
+
+    #[test]
+    fn example_skin_extras() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skins/example-sprite");
+        let s = load(&dir);
+        assert!(s.errors.is_empty(), "errors: {:?}", s.errors);
+        assert!(s.warnings.is_empty(), "warnings: {:?}", s.warnings);
+        assert_eq!(s.interactions.len(), 1);
+        assert_eq!(s.snacks.len(), 1);
+        assert!(s.interactions[0].icon.is_some());
     }
 }

@@ -8,8 +8,9 @@ import {
   primaryMonitor,
   type Monitor,
 } from '@tauri-apps/api/window';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
-import { PRIORITY, type ActionName } from './actions';
+import { PRIORITY, type AnyAction } from './actions';
 import { Controller, type ActionHandle } from './controller';
 import { DaidaiRenderer } from './daidai/renderer';
 import { IdleScheduler } from './idle';
@@ -21,7 +22,7 @@ import { checkRoutine } from '../services/routine';
 import { api, on } from '../shared/ipc';
 import { LINES, pick } from '../shared/lines';
 import { loadPetState, loadSettings, savePetState } from '../shared/store';
-import type { PetState, Settings } from '../shared/types';
+import type { PetState, Settings, SkinExtra } from '../shared/types';
 import { Bubble } from '../ui/bubble';
 import { ICONS } from '../ui/icons';
 import { Toolbar, type ToolbarItem } from '../ui/toolbar';
@@ -285,20 +286,95 @@ export async function startPet() {
   // ---------- 功能栏 ----------
   let exitArmed = false;
   let exitTimer = 0;
-  const mainItems: ToolbarItem[] = [
-    { id: 'snack', label: '投食', icon: ICONS.snack, onClick: () => toolbar.setItems(snackItems) },
-    { id: 'timer', label: '计时提醒', icon: ICONS.timer, onClick: () => api.openPanel('reminders') },
-    { id: 'hide', label: '躲起来', icon: ICONS.hide, onClick: () => hidePet() },
-    { id: 'settings', label: '设置', icon: ICONS.settings, onClick: () => api.openPanel('settings') },
-    { id: 'exit', label: '退出', icon: ICONS.exit, onClick: () => onExitClick() },
-  ];
-  const snackItems: ToolbarItem[] = [
-    { id: 'fish', label: '小鱼干', icon: ICONS.fish, onClick: () => feed('fish') },
-    { id: 'stick', label: '猫条', icon: ICONS.stick, onClick: () => feed('stick') },
-    { id: 'cookie', label: '小饼干', icon: ICONS.cookie, onClick: () => feed('cookie') },
-    { id: 'back', label: '返回', icon: ICONS.back, onClick: () => toolbar.setItems(mainItems) },
-  ];
-  toolbar.setItems(mainItems);
+  /** 当前皮肤提供的专属互动 / 零食（默认呆呆没有） */
+  function skinExtras() {
+    const info = renderer instanceof SpriteRenderer ? renderer.skin : null;
+    return {
+      interactions: info?.interactions ?? [],
+      snacks: info?.snacks ?? [],
+      hideDefaultSnacks: info?.hideDefaultSnacks ?? false,
+    };
+  }
+  const extraIcon = (path: string | null, fallback: string) =>
+    path ? `<img class="tb-img" src="${convertFileSrc(path)}" alt="" draggable="false" />` : fallback;
+  const backItem = (): ToolbarItem => ({ id: 'back', label: '返回', icon: ICONS.back, onClick: () => setToolbarItems(mainItems()) });
+
+  function mainItems(): ToolbarItem[] {
+    const items: ToolbarItem[] = [
+      { id: 'snack', label: '投食', icon: ICONS.snack, onClick: () => setToolbarItems(snackItems()) },
+    ];
+    if (skinExtras().interactions.length) {
+      items.push({ id: 'play', label: '互动', icon: ICONS.play, onClick: () => setToolbarItems(interactionItems()) });
+    }
+    items.push(
+      { id: 'timer', label: '计时提醒', icon: ICONS.timer, onClick: () => api.openPanel('reminders') },
+      { id: 'hide', label: '躲起来', icon: ICONS.hide, onClick: () => hidePet() },
+      { id: 'settings', label: '设置', icon: ICONS.settings, onClick: () => api.openPanel('settings') },
+      { id: 'exit', label: '退出', icon: ICONS.exit, onClick: () => onExitClick() },
+    );
+    return items;
+  }
+
+  function snackItems(): ToolbarItem[] {
+    const ex = skinExtras();
+    const builtIn: ToolbarItem[] = [
+      { id: 'fish', label: '小鱼干', icon: ICONS.fish, onClick: () => feed('snack_fish', LINES.snack_fish) },
+      { id: 'stick', label: '猫条', icon: ICONS.stick, onClick: () => feed('snack_stick', LINES.snack_stick) },
+      { id: 'cookie', label: '小饼干', icon: ICONS.cookie, onClick: () => feed('snack_cookie', LINES.snack_cookie) },
+    ];
+    const custom: ToolbarItem[] = ex.snacks.map((sn) => ({
+      id: `skin-snack-${sn.id}`,
+      label: sn.label,
+      icon: extraIcon(sn.icon, ICONS.snack),
+      onClick: () => feed(sn.action, sn.bubble),
+    }));
+    // 皮肤要求隐藏内置零食时，只有在它自己提供了零食的情况下才隐藏
+    const base = ex.hideDefaultSnacks && custom.length ? [] : builtIn;
+    return [...base, ...custom, backItem()];
+  }
+
+  function interactionItems(): ToolbarItem[] {
+    return [
+      ...skinExtras().interactions.map((it) => ({
+        id: `skin-play-${it.id}`,
+        label: it.label,
+        icon: extraIcon(it.icon, ICONS.play),
+        onClick: () => playInteraction(it),
+      })),
+      backItem(),
+    ];
+  }
+
+  /** 换按钮列表；功能栏开着时重新摆放位置（列表长短会变） */
+  function setToolbarItems(items: ToolbarItem[]) {
+    toolbar.setItems(items);
+    if (toolbar.visible) {
+      placeToolbar(toolbar.side);
+      syncHits();
+    }
+  }
+
+  function placeToolbar(s: 'left' | 'right') {
+    const tbH = toolbar.el.offsetHeight || 210;
+    const top = clamp(slotPos.y + renderer.height / 2 - tbH / 2, 4, stageH - tbH - 4);
+    const x = s === 'left' ? Math.max(6, slotPos.x - 58) : Math.min(stageW - 52, slotPos.x + renderer.width + 10);
+    toolbar.show(s, top, x);
+  }
+
+  function playInteraction(it: SkinExtra) {
+    setToolbarItems(mainItems());
+    if (sleeping) setSleeping(false);
+    ctl.request({
+      action: it.action,
+      priority: PRIORITY.interact + 2,
+      onStart: () => {
+        if (it.bubble.length) bubble.show(pick(it.bubble, settings.name), { duration: 2500 });
+        audio.play('meow');
+      },
+    });
+  }
+
+  toolbar.setItems(mainItems());
   toolbar.el.classList.add('hit');
 
   let toolbarArea = { x: 0, y: 0, w: 1440 };
@@ -314,10 +390,7 @@ export async function startPet() {
     const centerX = pos.x + size.width / 2;
     // 猫在屏幕右半边 → 功能栏在左边
     const s: 'left' | 'right' = centerX > toolbarArea.x + toolbarArea.w / 2 ? 'left' : 'right';
-    const tbH = toolbar.el.offsetHeight || 210;
-    const top = clamp(slotPos.y + renderer.height / 2 - tbH / 2, 4, stageH - tbH - 4);
-    const x = s === 'left' ? Math.max(6, slotPos.x - 58) : Math.min(stageW - 52, slotPos.x + renderer.width + 10);
-    toolbar.show(s, top, x);
+    placeToolbar(s);
     idle.paused = true;
     syncHits();
   }
@@ -325,7 +398,7 @@ export async function startPet() {
   function hideToolbar() {
     if (!toolbar.visible) return;
     toolbar.hide();
-    toolbar.setItems(mainItems);
+    toolbar.setItems(mainItems());
     exitArmed = false;
     idle.paused = false;
     syncHits();
@@ -363,8 +436,9 @@ export async function startPet() {
 
   // ---------- 投食 ----------
   let feeds: number[] = [];
-  function feed(kind: 'fish' | 'stick' | 'cookie') {
-    toolbar.setItems(mainItems);
+  /** 投喂：内置零食和皮肤提供的零食都走这里，共用「吃太多会饱」的规则 */
+  function feed(action: AnyAction, lines: string[]) {
+    setToolbarItems(mainItems());
     if (sleeping) setSleeping(false);
     const now = Date.now();
     feeds = feeds.filter((t) => now - t < 120_000);
@@ -374,10 +448,10 @@ export async function startPet() {
     }
     feeds.push(now);
     ctl.request({
-      action: `snack_${kind}` as ActionName,
+      action,
       priority: PRIORITY.snack,
       onStart: () => {
-        bubble.show(pick(LINES[`snack_${kind}`], settings.name), { duration: 3000 });
+        if (lines.length) bubble.show(pick(lines, settings.name), { duration: 3000 });
         audio.play('snack');
       },
       onEnd: () => renderer.fx('hearts'),
@@ -630,6 +704,9 @@ export async function startPet() {
     renderer = next;
     breathe.appendChild(renderer.el);
     ctl.setRenderer(renderer);
+    // 换皮肤后重新加载功能栏：专属互动 / 零食跟着皮肤走
+    hideToolbar();
+    toolbar.setItems(mainItems());
     layout();
     await applyWindowSize();
   }

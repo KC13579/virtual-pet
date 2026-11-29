@@ -257,7 +257,16 @@ export async function startPanel(initial: string) {
         : '';
       return `<div class="skin ${on ? 'on' : ''} ${s.ok ? '' : 'bad'}" data-id="${esc(s.id)}">
         <div class="skin-head"><span class="dot"></span><b>${esc(s.name)}</b>${s.ok ? (on ? '<em>使用中</em>' : '') : '<em class="bad">有问题</em>'}</div>
+        ${extrasLine(s.info)}
         ${msgs ? `<ul>${msgs}</ul>` : ''}</div>`;
+    }
+
+    function extrasLine(info?: SkinInfo) {
+      if (!info) return '';
+      const parts: string[] = [];
+      if (info.interactions.length) parts.push(`专属互动：${info.interactions.map((x) => esc(x.label)).join('、')}`);
+      if (info.snacks.length) parts.push(`额外零食：${info.snacks.map((x) => esc(x.label)).join('、')}`);
+      return parts.length ? `<div class="skin-extras">${parts.join(' · ')}</div>` : '';
     }
 
     const save = () => saveSettings(settings);

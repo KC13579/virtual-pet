@@ -18,5 +18,5 @@ export const LINES = {
 };
 
 export function pick(list: string[], name: string) {
-  return list[Math.floor(Math.random() * list.length)].replace('{name}', name);
+  return list[Math.floor(Math.random() * list.length)].replaceAll('{name}', name);
 }

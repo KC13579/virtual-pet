@@ -1,4 +1,4 @@
-import type { ActionName } from './actions';
+import type { AnyAction } from './actions';
 
 export interface Anchors {
   /** 气泡锚点（显示框内像素坐标） */
@@ -15,9 +15,9 @@ export interface PetRenderer {
   readonly height: number;
   /** 探头时有多少像素藏到屏幕边缘外 */
   readonly peekOffset: number;
-  has(action: ActionName): boolean;
+  has(action: AnyAction): boolean;
   /** 播放动作。单次动作返回时长（毫秒），循环动作返回 null */
-  play(action: ActionName): number | null;
+  play(action: AnyAction): number | null;
   /** 眼睛看向 (-1..1, -1..1) */
   look(dx: number, dy: number): void;
   blink(): void;

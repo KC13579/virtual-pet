@@ -11,5 +11,6 @@ export const ICONS = {
   fish: wrap('<path d="M3 12c3.2-4.2 8-5 12-2l4.5-3.2v10.4L15 14c-4 3-8.8 2.2-12-2z"/><circle cx="8" cy="11.2" r=".9" fill="currentColor"/>'),
   stick: wrap('<rect x="8.5" y="2.5" width="7" height="19" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7"/>'),
   cookie: wrap('<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="9.5" r="1" fill="currentColor"/><circle cx="14.5" cy="9" r="1" fill="currentColor"/><circle cx="13" cy="14.5" r="1" fill="currentColor"/><circle cx="8.5" cy="14" r=".8" fill="currentColor"/>'),
+  play: wrap('<circle cx="12" cy="12" r="8.5"/><path d="M5.5 8.5c4 .5 8.5 3.5 10.5 10.5M4 13.5c3.5 0 6.5 2 8.5 6.5M9.5 3.8c2 3 6 5.2 10.5 5"/>'),
   back: wrap('<path d="M14.5 6 8.5 12l6 6"/>'),
 };

@@ -1,5 +1,5 @@
 // 默认皮肤「呆呆」的渲染器：SVG 部件 + CSS 动画
-import type { ActionName } from '../actions';
+import type { ActionName, AnyAction } from '../actions';
 import type { Anchors, PetRenderer } from '../renderer';
 import { DAIDAI_SVG } from './svg';
 import './daidai.css';
@@ -55,14 +55,14 @@ export class DaidaiRenderer implements PetRenderer {
     this.svg = this.el.querySelector('svg')!;
   }
 
-  has(a: ActionName) {
+  has(a: AnyAction) {
     return a in SPECS && a !== 'snack';
   }
 
-  play(action: ActionName): number | null {
-    // 默认猫的通用零食用小饼干
-    const a: ActionName = action === 'snack' ? 'snack_cookie' : action;
-    const spec = SPECS[a] ?? SPECS.idle;
+  play(action: AnyAction): number | null {
+    // 默认猫的通用零食用小饼干；不认识的动作按 idle 处理
+    const a: ActionName = action === 'snack' ? 'snack_cookie' : action in SPECS ? (action as ActionName) : 'idle';
+    const spec = SPECS[a];
     const s = this.svg;
     // 同一个动作连续播放时，先清掉再重设，CSS 动画才会重新开始
     if (s.dataset.a === a) {
