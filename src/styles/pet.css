@@ -1,0 +1,183 @@
+/* 桌宠主窗口：透明背景，只显示猫咪、功能栏和气泡 */
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+
+#stage {
+  position: relative;
+  transform-origin: 0 0;
+  overflow: hidden;
+  transition: opacity .45s ease, transform .45s ease;
+}
+#stage.leaving { opacity: 0; transform: scale(.6) translateY(40px) !important; }
+
+.pet-slot { position: absolute; transition: left .45s cubic-bezier(.34, 1.4, .64, 1); }
+.pet-flip, .pet-breathe, .renderer { width: 100%; height: 100%; }
+
+/* 呼吸：整体轻微起伏。作用在 HTML 元素上，由 GPU 合成，几乎不耗 CPU */
+.pet-breathe {
+  transform-origin: 50% 96%;
+  animation: breathe 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+#stage.sleeping .pet-breathe { animation-duration: 5s; }
+@keyframes breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.012, 1.022); }
+}
+
+/* 皮肤的键盘 / 鼠标发光叠加图 */
+.input-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .12s ease; }
+.input-overlay.on { opacity: 1; transition-duration: .04s; }
+
+.pet-hitbox { position: absolute; z-index: 5; }
+
+/* 提醒牌上的文字 */
+.sign-text {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  max-width: 84px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #8A5A44;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s;
+  animation: signHop 1.6s ease-in-out infinite;
+}
+.sign-text.show { opacity: 1; }
+@keyframes signHop {
+  0%, 40%, 100% { transform: translate(-50%, -50%); }
+  12% { transform: translate(-50%, calc(-50% - 10px)); }
+  22% { transform: translate(-50%, -50%); }
+  28% { transform: translate(-50%, calc(-50% - 5px)); }
+}
+
+/* ---------- 功能栏 ---------- */
+.toolbar {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 24px;
+  background: rgba(255, 249, 241, .92);
+  border: 1.5px solid #EED8C4;
+  box-shadow: 0 4px 14px rgba(122, 84, 68, .16);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(var(--from, 8px)) scale(.92);
+  transition: opacity .18s ease, transform .22s cubic-bezier(.34, 1.4, .64, 1);
+}
+.toolbar.side-left { --from: 8px; }
+.toolbar.side-right { --from: -8px; }
+.toolbar.show { opacity: 1; pointer-events: auto; transform: none; }
+
+.tb-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #8A6552;
+  background: #FFF;
+  box-shadow: 0 1px 0 #EAD3BF;
+  cursor: pointer;
+  transition: background .15s, color .15s, transform .15s;
+}
+/* 皮肤自带的按钮图标 */
+.tb-img { width: 20px; height: 20px; object-fit: contain; pointer-events: none; }
+.tb-btn:hover { background: #FFE8D6; color: #C4703F; transform: scale(1.08); }
+.tb-btn:active { transform: scale(.94); }
+.tb-btn:focus { outline: none; }
+.tb-btn[data-id="exit"]:hover, .tb-btn.confirm { background: #FFE1E4; color: #D0546A; }
+
+.tb-btn .tip {
+  position: absolute;
+  top: 50%;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  color: #6B4A3A;
+  background: #FFF9F1;
+  border: 1px solid #EED8C4;
+  box-shadow: 0 2px 6px rgba(122, 84, 68, .12);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity .15s;
+}
+.side-left .tb-btn .tip { left: 44px; }
+.side-right .tb-btn .tip { right: 44px; }
+.tb-btn:hover .tip { opacity: 1; }
+.tb-btn.confirm .tip { opacity: 1; color: #D0546A; background: #FFF0F2; border-color: #F6C2CB; font-weight: 600; }
+
+/* ---------- 气泡 ---------- */
+.bubble {
+  position: absolute;
+  z-index: 8;
+  max-width: 220px;
+  padding: 8px 13px;
+  border-radius: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #6B4A3A;
+  background: #FFFDF8;
+  border: 2px solid #EED3BE;
+  box-shadow: 0 4px 12px rgba(122, 84, 68, .14);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(.85);
+  transform-origin: var(--tail-x, 50%) 100%;
+  transition: opacity .18s ease, transform .22s cubic-bezier(.34, 1.5, .64, 1);
+}
+.bubble.show { opacity: 1; transform: none; }
+.bubble.show.hit { pointer-events: auto; }
+.bubble::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #FFFDF8;
+  border: 2px solid #EED3BE;
+  border-top: none;
+  border-left: none;
+}
+.bubble[data-side="top"]::after { left: calc(var(--tail-x) - 6px); bottom: -7px; transform: rotate(45deg); }
+.bubble[data-side="left"]::after { top: calc(var(--tail-y) - 6px); right: -7px; transform: rotate(-45deg); }
+.bubble[data-side="right"]::after { top: calc(var(--tail-y) - 6px); left: -7px; transform: rotate(135deg); }
+.bubble.more .bubble-text::after { content: ' ▸'; color: #D9A27E; }
+.bubble.more { cursor: pointer; }
+
+.bubble-btns { display: flex; gap: 6px; margin-top: 7px; justify-content: center; }
+.bubble-btns button {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 11px;
+  border-radius: 11px;
+  border: 1.5px solid #EED3BE;
+  background: #FFF;
+  color: #8A6552;
+  cursor: pointer;
+}
+.bubble-btns button.primary { background: #F7A86B; border-color: #F7A86B; color: #FFF; font-weight: 600; }
+.bubble-btns button:hover { filter: brightness(1.04); transform: translateY(-1px); }
+
+/* 探头时整个舞台不画阴影等多余内容 */
+#stage.peeking .pet-breathe { animation-duration: 4s; }

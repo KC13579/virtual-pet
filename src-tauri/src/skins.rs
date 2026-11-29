@@ -1,0 +1,456 @@
+//! 扫描并校验序列帧皮肤包（规则见 SKIN_GUIDE.md）。
+
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const KNOWN_ACTIONS: &[&str] = &[
+    "idle", "blink", "pat_head", "poke_body", "lifted", "eat_meal", "drink", "snack", "remind",
+    "sleep", "peek", "wave_bye", "stretch", "groom", "yawn", "loaf", "tilt", "wake", "angry",
+    "full", "snack_fish", "snack_stick", "snack_cookie", "run", "jump_back", "peek_retreat",
+    "peek_look_left", "peek_look_right", "peek_look_up", "peek_look_down", "talk", "tail",
+    "chase_tail",
+];
+const FRAME_EXT: &[&str] = &["png", "webp", "svg"];
+const MAX_MESSAGES: usize = 20;
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionInfo {
+    pub frames: Vec<String>,
+    pub sheet: Option<String>,
+    pub sheet_frames: u32,
+    pub fps: Option<f64>,
+    #[serde(rename = "loop")]
+    pub looping: Option<bool>,
+    /// 待机变体被随机选中的权重
+    pub weight: Option<f64>,
+}
+
+/// idle 的变体：idle_2、idle_sit 等（下划线后只能是字母或数字）
+fn is_idle_variant(name: &str) -> bool {
+    name.strip_prefix("idle_")
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinInfo {
+    pub id: String,
+    pub dir: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub frame_size: [u32; 2],
+    pub display_width: f64,
+    pub mirror: bool,
+    pub hit_areas: Value,
+    pub anchors: Value,
+    pub actions: BTreeMap<String, ActionInfo>,
+    pub preview: Option<String>,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    /// 皮肤专属的互动按钮（显示在功能栏「互动」里）
+    pub interactions: Vec<SkinExtra>,
+    /// 皮肤额外提供的零食（显示在功能栏「投食」里）
+    pub snacks: Vec<SkinExtra>,
+    /// 隐藏内置的小鱼干 / 猫条 / 小饼干
+    pub hide_default_snacks: bool,
+    /// 用户敲键盘 / 点鼠标时的反应
+    pub input_reactions: InputReactions,
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct InputReactions {
+    pub keyboard: Option<InputReaction>,
+    pub mouse: Option<InputReaction>,
+}
+
+/// 一种输入（键盘或鼠标）的反应
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InputReaction {
+    /// 叠加在角色上的「发光」图片（绝对路径）
+    pub overlay: Option<String>,
+    /// 输入期间循环播放的动作
+    pub action: Option<String>,
+    /// 停止输入后，反应再保持多少毫秒
+    pub hold_ms: u32,
+    /// 叠加图只在这些动作播放时显示
+    pub show_during: Vec<String>,
+}
+
+fn parse_input_reaction(v: &Value, kind: &str, label: &str, dir: &Path, s: &mut SkinInfo) -> Option<InputReaction> {
+    let item = v.get("inputReactions")?.get(kind)?;
+    if !item.is_object() {
+        s.warnings.push(format!("inputReactions.{kind} 应该是一个对象 {{ ... }}，已忽略"));
+        return None;
+    }
+    let [fw, fh] = s.frame_size;
+    let overlay = match item.get("overlay").and_then(Value::as_str) {
+        Some(rel) => {
+            let p = dir.join(rel);
+            let ext = ext_of(&p);
+            if !p.is_file() || !["png", "webp", "svg"].contains(&ext.as_str()) {
+                s.warnings.push(format!("{label}反应的叠加图 {rel} 找不到或格式不支持（png / webp / svg），已忽略这张图"));
+                None
+            } else if ext != "svg" && !matches!(imagesize::size(&p), Ok(sz) if sz.width as u32 == fw && sz.height as u32 == fh) {
+                s.warnings.push(format!("{label}反应的叠加图 {rel} 尺寸要和 frameSize（{fw}×{fh}）一样，已忽略这张图"));
+                None
+            } else {
+                Some(p.to_string_lossy().into_owned())
+            }
+        }
+        None => None,
+    };
+    let action = match item.get("action").and_then(Value::as_str) {
+        Some(a) if s.actions.contains_key(a) => Some(a.to_string()),
+        Some(a) => {
+            s.warnings.push(format!("{label}反应用到的动作 {a} 不存在（需要 actions/{a}/ 文件夹），已忽略这个动作"));
+            None
+        }
+        None => None,
+    };
+    if overlay.is_none() && action.is_none() {
+        s.warnings.push(format!("{label}反应既没有可用的 overlay 也没有可用的 action，不会生效"));
+        return None;
+    }
+    let hold_ms = item.get("hold").and_then(Value::as_u64).unwrap_or(150).clamp(0, 5000) as u32;
+    let mut show_during: Vec<String> = match item.get("showDuring").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+        None => vec!["idle".into()],
+    };
+    if let Some(a) = &action {
+        if !show_during.contains(a) {
+            show_during.push(a.clone());
+        }
+    }
+    Some(InputReaction { overlay, action, hold_ms, show_during })
+}
+
+/// 皮肤专属的互动或零食按钮
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinExtra {
+    pub id: String,
+    pub label: String,
+    /// 图标的绝对路径；没有就用默认图标
+    pub icon: Option<String>,
+    /// 点击后播放的动作（actions 里的文件夹名）
+    pub action: String,
+    /// 随机说的一句话（可以为空）
+    pub bubble: Vec<String>,
+}
+
+pub const MAX_INTERACTIONS: usize = 6;
+pub const MAX_EXTRA_SNACKS: usize = 3;
+
+/// 动作名 / 按钮 id 只允许小写字母、数字和下划线
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// 解析 skin.json 里的 "interactions" 或 "snacks" 列表
+fn parse_extras(v: &Value, key: &str, kind: &str, max: usize, dir: &Path, s: &mut SkinInfo) -> Vec<SkinExtra> {
+    let Some(list) = v.get(key) else { return vec![] };
+    let Some(list) = list.as_array() else {
+        s.warnings.push(format!("skin.json 里的 \"{key}\" 应该是一个列表 [ ... ]，已忽略"));
+        return vec![];
+    };
+    let mut out: Vec<SkinExtra> = Vec::new();
+    for (i, item) in list.iter().enumerate() {
+        let n = i + 1;
+        let label = item.get("label").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let shown = if label.is_empty() { format!("第 {n} 个{kind}") } else { format!("{kind}「{label}」") };
+        if out.len() >= max {
+            s.warnings.push(format!("{kind}最多 {max} 个，{shown} 及之后的已忽略"));
+            break;
+        }
+        let action = item.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = item.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| action.clone());
+        if label.is_empty() {
+            s.warnings.push(format!("{shown}缺少 \"label\"（按钮上显示的名字），已忽略"));
+            continue;
+        }
+        if !is_valid_name(&action) {
+            s.warnings.push(format!("{shown}的 \"action\" 要填动作文件夹名（小写字母、数字、下划线），已忽略"));
+            continue;
+        }
+        if !s.actions.contains_key(&action) {
+            s.warnings.push(format!("{shown}用到的动作 {action} 不存在（需要 actions/{action}/ 文件夹），已忽略"));
+            continue;
+        }
+        if !is_valid_name(&id) || out.iter().any(|e| e.id == id) {
+            s.warnings.push(format!("{shown}的 \"id\" 重复或格式不对，已忽略"));
+            continue;
+        }
+        let icon = match item.get("icon").and_then(Value::as_str) {
+            Some(rel) => {
+                let p = dir.join(rel);
+                if p.is_file() && ["png", "webp", "svg"].contains(&ext_of(&p).as_str()) {
+                    Some(p.to_string_lossy().into_owned())
+                } else {
+                    s.warnings.push(format!("{shown}的图标 {rel} 找不到或格式不支持（png / webp / svg），先用默认图标"));
+                    None
+                }
+            }
+            None => None,
+        };
+        let bubble = match item.get("bubble") {
+            Some(Value::String(t)) => vec![t.clone()],
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+            _ => vec![],
+        };
+        out.push(SkinExtra { id, label, icon, action, bubble });
+    }
+    out
+}
+
+/// 扫描若干个根目录，每个含 skin.json 的子文件夹就是一个皮肤
+pub fn scan(roots: &[PathBuf]) -> Vec<SkinInfo> {
+    let mut out = Vec::new();
+    for root in roots {
+        let Ok(rd) = fs::read_dir(root) else { continue };
+        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for d in dirs {
+            if d.join("skin.json").is_file() {
+                out.push(load(&d));
+            }
+        }
+    }
+    out
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// 按文件名里的数字排序（1.png < 2.png < 10.png），没有数字的按字母排
+fn frame_sort_key(p: &Path) -> (u64, String) {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let digits: String = stem.chars().filter(|c| c.is_ascii_digit()).collect();
+    (digits.parse().unwrap_or(u64::MAX), stem)
+}
+
+fn ext_of(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn push_limited(list: &mut Vec<String>, msg: String) {
+    if list.len() < MAX_MESSAGES {
+        list.push(msg);
+    } else if list.len() == MAX_MESSAGES {
+        list.push("……还有更多问题，先修好上面这些吧".into());
+    }
+}
+
+pub fn load(dir: &Path) -> SkinInfo {
+    let dir_str = dir.to_string_lossy().into_owned();
+    let mut s = SkinInfo {
+        id: dir_str.clone(),
+        dir: dir_str,
+        name: file_name(dir),
+        display_width: 200.0,
+        mirror: true,
+        ..Default::default()
+    };
+
+    let text = match fs::read_to_string(dir.join("skin.json")) {
+        Ok(t) => t,
+        Err(e) => {
+            s.errors.push(format!("读不到 skin.json：{e}"));
+            return s;
+        }
+    };
+    let v: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            s.errors.push(format!(
+                "skin.json 格式有误（第 {} 行第 {} 列附近）。常见原因：漏了逗号、多了逗号、用了中文引号。",
+                e.line(),
+                e.column()
+            ));
+            return s;
+        }
+    };
+
+    match v.get("name").and_then(Value::as_str) {
+        Some(n) if !n.trim().is_empty() => s.name = n.to_string(),
+        _ => s.errors.push("skin.json 缺少 \"name\"（皮肤名字）".into()),
+    }
+    s.author = v.get("author").and_then(Value::as_str).map(String::from);
+
+    let fs_ok = v
+        .get("frameSize")
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 2)
+        .and_then(|a| Some([a[0].as_u64()? as u32, a[1].as_u64()? as u32]));
+    match fs_ok {
+        Some(size) if size[0] > 0 && size[1] > 0 => s.frame_size = size,
+        _ => {
+            s.errors.push("skin.json 缺少 \"frameSize\"，或格式不对（应该像 [400, 400]）".into());
+            return s;
+        }
+    }
+    let [fw, fh] = s.frame_size;
+    if fw > 1024 || fh > 1024 {
+        s.warnings.push(format!("帧尺寸 {fw}×{fh} 偏大，建议不超过 512×512，否则会占用较多内存"));
+    }
+
+    s.display_width = v.get("displayWidth").and_then(Value::as_f64).unwrap_or(200.0).clamp(60.0, 600.0);
+    s.mirror = v.get("mirror").and_then(Value::as_bool).unwrap_or(true);
+    s.hit_areas = v.get("hitAreas").cloned().unwrap_or(Value::Null);
+    s.anchors = v.get("anchors").cloned().unwrap_or(Value::Null);
+    let preview = dir.join("preview.png");
+    if preview.is_file() {
+        s.preview = Some(preview.to_string_lossy().into_owned());
+    }
+
+    let cfg = v.get("actions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let actions_dir = dir.join("actions");
+    let Ok(rd) = fs::read_dir(&actions_dir) else {
+        s.errors.push("找不到 actions 文件夹（图片要放在 actions/动作名/ 里）".into());
+        return s;
+    };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+
+    for path in entries {
+        let fname = file_name(&path);
+        if fname.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            let name = fname;
+            let mut frames: Vec<PathBuf> = fs::read_dir(&path)
+                .map(|rd| rd.flatten().map(|e| e.path()).collect())
+                .unwrap_or_default();
+            if frames.iter().any(|p| ext_of(p) == "gif") {
+                s.warnings.push(format!("{name} 里有 GIF 图片，GIF 不被支持（边缘会有锯齿），请改用 PNG"));
+            }
+            frames.retain(|p| p.is_file() && FRAME_EXT.contains(&ext_of(p).as_str()));
+            frames.sort_by_key(|p| frame_sort_key(p));
+            if frames.is_empty() {
+                s.warnings.push(format!("动作 {name} 的文件夹里没有图片（支持 png / webp / svg），已忽略"));
+                continue;
+            }
+            for f in &frames {
+                if ext_of(f) == "svg" {
+                    continue;
+                }
+                match imagesize::size(f) {
+                    Ok(sz) if sz.width as u32 == fw && sz.height as u32 == fh => {}
+                    Ok(sz) => push_limited(
+                        &mut s.errors,
+                        format!("{name}/{} 的尺寸是 {}×{}，和 frameSize（{fw}×{fh}）不一致", file_name(f), sz.width, sz.height),
+                    ),
+                    Err(_) => push_limited(&mut s.errors, format!("{name}/{} 无法读取，可能文件已损坏", file_name(f))),
+                }
+            }
+            let c = cfg.get(&name);
+            s.actions.insert(
+                name,
+                ActionInfo {
+                    frames: frames.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                    fps: c.and_then(|c| c.get("fps")).and_then(Value::as_f64),
+                    looping: c.and_then(|c| c.get("loop")).and_then(Value::as_bool),
+                    weight: c.and_then(|c| c.get("weight")).and_then(Value::as_f64),
+                    ..Default::default()
+                },
+            );
+        } else if path.is_file() && ["png", "webp"].contains(&ext_of(&path).as_str()) {
+            // 横向精灵图：actions/<动作名>.png
+            let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let c = cfg.get(&name);
+            let is_sheet = c.and_then(|c| c.get("sheet")).and_then(Value::as_bool).unwrap_or(false);
+            let n = c.and_then(|c| c.get("frames")).and_then(Value::as_u64).unwrap_or(0) as u32;
+            if !is_sheet || n == 0 {
+                s.warnings.push(format!(
+                    "actions/{fname} 看起来是一张精灵图，但 skin.json 里没有为 {name} 写 \"sheet\": true 和 \"frames\": 帧数"
+                ));
+                continue;
+            }
+            match imagesize::size(&path) {
+                Ok(sz) if sz.width as u32 == fw * n && sz.height as u32 == fh => {}
+                Ok(sz) => push_limited(
+                    &mut s.errors,
+                    format!(
+                        "精灵图 {fname} 的尺寸是 {}×{}，按 {n} 帧、每帧 {fw}×{fh} 计算应该是 {}×{fh}",
+                        sz.width,
+                        sz.height,
+                        fw * n
+                    ),
+                ),
+                Err(_) => push_limited(&mut s.errors, format!("{fname} 无法读取，可能文件已损坏")),
+            }
+            s.actions.insert(
+                name,
+                ActionInfo {
+                    sheet: Some(path.to_string_lossy().into_owned()),
+                    sheet_frames: n,
+                    fps: c.and_then(|c| c.get("fps")).and_then(Value::as_f64),
+                    looping: c.and_then(|c| c.get("loop")).and_then(Value::as_bool),
+                    weight: c.and_then(|c| c.get("weight")).and_then(Value::as_f64),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    if !s.actions.contains_key("idle") {
+        s.errors.insert(0, "找不到必需的动作 idle（需要 actions/idle/ 文件夹，至少放 1 张图）".into());
+    }
+    s.interactions = parse_extras(&v, "interactions", "专属互动", MAX_INTERACTIONS, dir, &mut s);
+    s.snacks = parse_extras(&v, "snacks", "零食", MAX_EXTRA_SNACKS, dir, &mut s);
+    s.hide_default_snacks = v.get("hideDefaultSnacks").and_then(Value::as_bool).unwrap_or(false);
+    s.input_reactions = InputReactions {
+        keyboard: parse_input_reaction(&v, "keyboard", "键盘", dir, &mut s),
+        mouse: parse_input_reaction(&v, "mouse", "鼠标", dir, &mut s),
+    };
+
+    let mut used: Vec<String> = s.interactions.iter().chain(s.snacks.iter()).map(|e| e.action.clone()).collect();
+    for r in [&s.input_reactions.keyboard, &s.input_reactions.mouse].into_iter().flatten() {
+        used.extend(r.action.clone());
+    }
+    for name in s.actions.keys() {
+        if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) && !used.contains(name) {
+            s.warnings.push(format!(
+                "不认识的动作名「{name}」，它不会被用到（拼写有误？或者忘了在 interactions / snacks 里用它？）"
+            ));
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_idle_variant, load};
+    use std::path::Path;
+
+    #[test]
+    fn idle_variant_names() {
+        assert!(is_idle_variant("idle_2"));
+        assert!(is_idle_variant("idle_sit"));
+        assert!(!is_idle_variant("idle"));
+        assert!(!is_idle_variant("idle_"));
+        assert!(!is_idle_variant("idle_two-b"));
+        assert!(!is_idle_variant("idler"));
+    }
+
+    #[test]
+    fn example_skin_extras() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skins/example-sprite");
+        let s = load(&dir);
+        assert!(s.errors.is_empty(), "errors: {:?}", s.errors);
+        assert!(s.warnings.is_empty(), "warnings: {:?}", s.warnings);
+        assert_eq!(s.interactions.len(), 1);
+        assert_eq!(s.snacks.len(), 1);
+        assert!(s.interactions[0].icon.is_some());
+        let kb = s.input_reactions.keyboard.as_ref().expect("keyboard reaction");
+        assert!(kb.overlay.is_some());
+        assert_eq!(kb.show_during, vec!["idle".to_string()]);
+        assert!(s.input_reactions.mouse.as_ref().and_then(|m| m.overlay.as_ref()).is_some());
+    }
+}

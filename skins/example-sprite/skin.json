@@ -1,0 +1,100 @@
+{
+  "name": "团子（示例皮肤）",
+  "author": "daidai-pet",
+  "frameSize": [
+    400,
+    400
+  ],
+  "displayWidth": 180,
+  "mirror": true,
+  "hitAreas": {
+    "head": [
+      70,
+      150,
+      330,
+      280
+    ],
+    "body": [
+      70,
+      280,
+      330,
+      390
+    ]
+  },
+  "anchors": {
+    "bubble": [
+      200,
+      140
+    ],
+    "bubbleSide": "top",
+    "sign": [
+      200,
+      300
+    ]
+  },
+  "interactions": [
+    {
+      "id": "spin",
+      "label": "转圈圈",
+      "icon": "icons/spin.svg",
+      "action": "spin",
+      "bubble": [
+        "转呀转～",
+        "{name}转晕啦～"
+      ]
+    }
+  ],
+  "snacks": [
+    {
+      "id": "strawberry",
+      "label": "草莓",
+      "icon": "icons/strawberry.svg",
+      "action": "snack_strawberry",
+      "bubble": [
+        "草莓！酸酸甜甜～"
+      ]
+    }
+  ],
+  "hideDefaultSnacks": false,
+  "inputReactions": {
+    "keyboard": {
+      "overlay": "overlays/keyboard_lit.svg",
+      "hold": 150
+    },
+    "mouse": {
+      "overlay": "overlays/mouse_lit.svg",
+      "hold": 200
+    }
+  },
+  "actions": {
+    "spin": {
+      "fps": 10
+    },
+    "snack_strawberry": {
+      "fps": 5
+    },
+    "idle": {
+      "fps": 4
+    },
+    "idle_2": {
+      "fps": 6
+    },
+    "idle_3": {
+      "fps": 3,
+      "weight": 0.5
+    },
+    "blink": {
+      "fps": 12
+    },
+    "pat_head": {
+      "fps": 6
+    },
+    "poke_body": {
+      "fps": 8
+    },
+    "peek": {
+      "fps": 2
+    }
+  },
+  "sounds": {}
+}
