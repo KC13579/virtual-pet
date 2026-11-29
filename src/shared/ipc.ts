@@ -16,6 +16,7 @@ export const api = {
   getAutostart: () => invoke<boolean>('get_autostart'),
   setAutostart: (enabled: boolean) => invoke<void>('set_autostart', { enabled }),
   appInfo: () => invoke<AppInfo>('app_info'),
+  log: (msg: string) => invoke<void>('debug_log', { msg }).catch(() => {}),
   setTrayTooltip: (text: string) => invoke<void>('set_tray_tooltip', { text }),
 };
 

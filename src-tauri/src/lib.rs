@@ -207,6 +207,14 @@ fn app_info(app: AppHandle) -> AppInfo {
     }
 }
 
+/// 前端调试日志（仅在设置了 DAIDAI_DEBUG 环境变量时输出）
+#[tauri::command]
+fn debug_log(msg: String) {
+    if std::env::var("DAIDAI_DEBUG").is_ok() {
+        eprintln!("[js] {msg}");
+    }
+}
+
 #[tauri::command]
 fn set_tray_tooltip(app: AppHandle, text: String) {
     if let Some(tray) = app.tray_by_id("main-tray") {
@@ -372,7 +380,8 @@ pub fn run() {
             get_autostart,
             set_autostart,
             app_info,
-            set_tray_tooltip
+            set_tray_tooltip,
+            debug_log
         ])
         .run(tauri::generate_context!())
         .expect("启动呆呆桌宠失败");

@@ -546,8 +546,11 @@ export async function startPet() {
       onStart: () => {
         if (mode === 'peek') { peekOut = true; layout(); }
         hideToolbar();
-        signText.textContent = title.length > 8 ? `${title.slice(0, 7)}…` : title;
-        signText.classList.add('show');
+        // 只有皮肤画了举牌动作时，才把文字写到牌子上
+        if (renderer.has('remind')) {
+          signText.textContent = title.length > 8 ? `${title.slice(0, 7)}…` : title;
+          signText.classList.add('show');
+        }
         bubble.show(`${settings.name}提醒你：${title}`, {
           buttons: [
             { label: '好的 ✓', primary: true, onClick: () => handle.release() },

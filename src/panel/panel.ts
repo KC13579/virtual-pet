@@ -40,6 +40,8 @@ export async function startPanel(initial: string) {
   const setTitle = () => win.setTitle(view === 'welcome' ? '你好呀' : `${settings.name}的小窝`);
 
   async function render() {
+    const scrollY = window.scrollY;
+    const sameView = root.dataset.view === view;
     settings = await loadSettings();
     setTitle();
     if (view === 'welcome') return renderWelcome();
@@ -58,6 +60,9 @@ export async function startPanel(initial: string) {
     const main = root.querySelector<HTMLElement>('#view')!;
     if (view === 'settings') await renderSettings(main);
     else await renderReminders(main);
+    // 同一页面刷新时保持滚动位置
+    root.dataset.view = view;
+    if (sameView) window.scrollTo(0, scrollY);
   }
 
   // ---------------- 首次起名 ----------------
@@ -216,7 +221,7 @@ export async function startPanel(initial: string) {
         <div class="field"><span>吃饭时间</span>
           <div class="row">${settings.mealTimes.map((t, i) => `<input type="time" class="meal" data-i="${i}" value="${t}" />`).join('')}</div>
         </div>
-        ${toggle('s-water', '喝水时提醒我也喝口水', settings.waterNudge, '呆呆每 40 分钟喝一次水')}
+        ${toggle('s-water', '喝水时提醒我也喝口水', settings.waterNudge, `${esc(settings.name)}每 40 分钟喝一次水`)}
       </section>
       <section class="card">
         <h2>通用</h2>
