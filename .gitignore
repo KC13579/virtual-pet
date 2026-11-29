@@ -4,6 +4,8 @@ src-tauri/target/
 src-tauri/gen/
 .DS_Store
 *.log
+generated_images/
+artifacts/
 # 私人皮肤不上传
 skins/private/*
 !skins/private/README.md

@@ -1,0 +1,35 @@
+name: 验证胖胖 Windows 安装包
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Windows 构建的 Actions run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DaidaiPet-windows-setup
+          path: artifacts/setup
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 安装与首次启动检查
+        shell: pwsh
+        run: ./scripts/verify-windows-package.ps1 -SetupDirectory artifacts/setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pangpang-Windows-Verified
+          path: |
+            artifacts/setup/**/*.exe
+            artifacts/windows-package-verification.json
+          if-no-files-found: error

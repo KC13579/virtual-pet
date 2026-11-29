@@ -25,18 +25,77 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
 
       - name: 安装依赖
         run: npm ci
 
+      - name: 恢复 Windows 正式版编译缓存
+        id: release-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: src-tauri/target/release
+          key: ${{ runner.os }}-pangpang-release-${{ hashFiles('src-tauri/Cargo.lock') }}
+
+      - name: 检查是否包含胖胖私人皮肤
+        id: pangpang
+        shell: pwsh
+        run: |
+          $included = Test-Path "skins/private/pangpang/actions/idle/001.png"
+          "included=$($included.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: 验证前端行为
+        if: steps.pangpang.outputs.included == 'true'
+        run: npm test
+
+      - name: 验证 Windows 后端
+        if: steps.pangpang.outputs.included == 'true'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
       - name: 编译并打包（NSIS 安装包）
+        if: steps.pangpang.outputs.included != 'true'
         run: npx tauri build --bundles nsis
+
+      - name: 编译并打包（包含胖胖皮肤）
+        if: steps.pangpang.outputs.included == 'true'
+        run: npm run build:pangpang
 
       - name: 上传安装包
         uses: actions/upload-artifact@v4
         with:
           name: DaidaiPet-windows-setup
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            artifacts/windows-package-verification.json
+          if-no-files-found: error
+
+      - name: 保存 Windows 正式版编译缓存
+        if: steps.release-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: src-tauri/target/release
+          key: ${{ steps.release-cache.outputs.cache-primary-key }}
+
+      - name: 验证安装包与首次启动
+        if: steps.pangpang.outputs.included == 'true'
+        shell: pwsh
+        run: ./scripts/verify-windows-package.ps1
+
+      - name: 上传安装验证报告
+        if: steps.pangpang.outputs.included == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pangpang-Windows-verification
+          path: artifacts/windows-package-verification.json
+          if-no-files-found: error
+
+      - name: 上传启动诊断
+        if: always() && steps.pangpang.outputs.included == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pangpang-Windows-diagnostics
+          path: artifacts/windows-diagnostics/
+          if-no-files-found: ignore
 
       - name: 发布到 Releases（推送 v* 标签时）
         if: startsWith(github.ref, 'refs/tags/v')

@@ -17,6 +17,7 @@ export const LINES = {
   back: ['我回来啦！', '找到你啦～'],
 };
 
-export function pick(list: string[], name: string) {
-  return list[Math.floor(Math.random() * list.length)].replaceAll('{name}', name);
+export function pick(list: string[], name: string, address = '你') {
+  return (list[Math.floor(Math.random() * list.length)] ?? '')
+    .replace(/\{(name|address)\}/g, (_, key: string) => key === 'name' ? name : address);
 }

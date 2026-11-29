@@ -1,8 +1,9 @@
 // 闲置调度：随机播放可爱的小动作 + 随机眨眼
-import type { ActionName } from './actions';
+import type { ActionName, AnyAction } from './actions';
 import { PRIORITY } from './actions';
 import type { Controller } from './controller';
 import type { PetRenderer } from './renderer';
+import type { SkinIdleBehavior } from '../shared/types';
 
 const POOL: [ActionName, number][] = [
   ['tail', 3],
@@ -17,12 +18,24 @@ const POOL: [ActionName, number][] = [
 export class IdleScheduler {
   private actTimer = 0;
   private blinkTimer = 0;
-  private recent: ActionName[] = [];
+  private recent: AnyAction[] = [];
+  private lastPlayed = new Map<string, number>();
   paused = false;
 
-  constructor(private ctl: Controller, private getRenderer: () => PetRenderer) {}
+  constructor(
+    private ctl: Controller,
+    private getRenderer: () => PetRenderer,
+    private getBehaviors: () => SkinIdleBehavior[] = () => [],
+    private onBehavior: (behavior: SkinIdleBehavior) => void = () => {},
+  ) {}
+
+  reset() {
+    this.recent = [];
+    this.lastPlayed.clear();
+  }
 
   start() {
+    this.stop();
     this.scheduleAct();
     this.scheduleBlink();
   }
@@ -36,7 +49,7 @@ export class IdleScheduler {
     this.actTimer = window.setTimeout(() => {
       this.tryAct();
       this.scheduleAct();
-    }, 8000 + Math.random() * 17000);
+    }, 40000 + Math.random() * 10000);
   }
 
   private scheduleBlink() {
@@ -49,15 +62,30 @@ export class IdleScheduler {
   private tryAct() {
     if (this.paused || this.ctl.busy || this.ctl.base !== 'idle') return;
     const r = this.getRenderer();
-    const pool = POOL.filter(([a]) => r.has(a)).map(([a, w]) => [a, this.recent.includes(a) ? w * 0.25 : w] as const);
+    const now = Date.now();
+    const custom = this.getBehaviors().filter((b) => r.has(b.action) &&
+      (!this.lastPlayed.has(b.action) || now - this.lastPlayed.get(b.action)! >= b.cooldownMs));
+    const pool = [
+      ...POOL.filter(([a]) => r.has(a)).map(([action, weight]) => ({ action, weight, behavior: undefined as SkinIdleBehavior | undefined })),
+      ...custom.map((b) => ({ action: b.action, weight: b.weight, behavior: b })),
+    ].map((b) => ({ ...b, weight: this.recent.includes(b.action) ? b.weight * 0.25 : b.weight }));
     if (!pool.length) return;
-    let roll = Math.random() * pool.reduce((s, [, w]) => s + w, 0);
-    let pick = pool[0][0];
-    for (const [a, w] of pool) {
-      roll -= w;
-      if (roll <= 0) { pick = a; break; }
+    let roll = Math.random() * pool.reduce((s, b) => s + b.weight, 0);
+    let pick = pool[0];
+    for (const b of pool) {
+      roll -= b.weight;
+      if (roll <= 0) { pick = b; break; }
     }
-    this.recent = [pick, ...this.recent].slice(0, 3);
-    this.ctl.request({ action: pick, priority: PRIORITY.idle });
+    this.ctl.request({
+      action: pick.action,
+      priority: PRIORITY.idle,
+      onStart: () => {
+        this.recent = [pick.action, ...this.recent].slice(0, 3);
+        if (pick.behavior) {
+          this.lastPlayed.set(pick.action, Date.now());
+          this.onBehavior(pick.behavior);
+        }
+      },
+    });
   }
 }

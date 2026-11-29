@@ -27,9 +27,13 @@ export class Controller {
   }
 
   setRenderer(r: PetRenderer) {
+    clearTimeout(this.timer);
     this.renderer = r;
-    if (this.current) this.renderer.play(this.current.action);
-    else this.renderer.play(this.baseAction);
+    if (this.current) {
+      const req = this.current;
+      const dur = this.renderer.play(req.action);
+      if (!req.hold) this.timer = window.setTimeout(() => this.finish(req), dur ?? 3000);
+    } else this.renderer.play(this.baseAction);
   }
 
   get busy() {

@@ -2,7 +2,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { resolveAction, type ActionName, type AnyAction } from '../actions';
 import type { Anchors, PetRenderer } from '../renderer';
-import type { InputKind, SkinActionInfo, SkinInfo } from '../../shared/types';
+import type { InputKind, SkinActionInfo, SkinForm, SkinInfo } from '../../shared/types';
 
 /** 各动作默认是否循环、默认帧率（skin.json 没写时使用） */
 const LOOPING = new Set<ActionName>(['idle', 'lifted', 'remind', 'sleep', 'peek', 'run', 'talk']);
@@ -12,7 +12,7 @@ const DEFAULT_FPS: Partial<Record<ActionName, number>> = {
 /** 常驻内存的动作，其余动作播放完后释放 */
 const KEEP = new Set(['idle', 'blink', 'peek', 'sleep']);
 /** 一个待机动作至少播放这么久，才可能换成另一个待机动作 */
-const IDLE_SWITCH_MS = 6000;
+const IDLE_SWITCH_MS = 45000;
 const isIdleKey = (k: string) => k === 'idle' || /^idle_[A-Za-z0-9]+$/.test(k);
 
 export class SpriteRenderer implements PetRenderer {
@@ -23,6 +23,9 @@ export class SpriteRenderer implements PetRenderer {
   private img: HTMLImageElement;
   private sheetEl: HTMLDivElement;
   private timer = 0;
+  private blinkTimer = 0;
+  private generation = 0;
+  private activeForm: SkinForm | undefined;
   private current: AnyAction = 'idle';
   private currentKey = 'idle';
   /** 当前这个待机动作从什么时候开始播（眨眼不会重置它） */
@@ -34,7 +37,8 @@ export class SpriteRenderer implements PetRenderer {
   private overlays: Partial<Record<InputKind, HTMLImageElement>> = {};
   private lit: Record<InputKind, boolean> = { keyboard: false, mouse: false };
 
-  constructor(readonly skin: SkinInfo) {
+  constructor(readonly skin: SkinInfo, formId?: string) {
+    this.activeForm = skin.forms?.find((f) => f.id === formId) ?? skin.forms?.[0];
     const [fw, fh] = skin.frameSize;
     this.width = skin.displayWidth;
     this.height = Math.round((skin.displayWidth * fh) / fw);
@@ -48,8 +52,26 @@ export class SpriteRenderer implements PetRenderer {
     this.sheetEl = document.createElement('div');
     this.sheetEl.style.cssText = 'position:absolute;inset:0;background-repeat:no-repeat;display:none;';
     this.el.append(this.img, this.sheetEl);
+    this.loadOverlays();
+  }
+
+  get form() { return this.activeForm; }
+  get inputReactions() { return this.activeForm?.inputReactions ?? this.skin.inputReactions; }
+
+  setForm(id: string) {
+    const next = this.skin.forms?.find((f) => f.id === id);
+    if (!next || next === this.activeForm) return;
+    this.activeForm = next;
+    this.lit = { keyboard: false, mouse: false };
+    this.loadOverlays();
+    this.play(this.current === 'blink' ? 'idle' : this.current);
+  }
+
+  private loadOverlays() {
+    for (const ov of Object.values(this.overlays)) ov?.remove();
+    this.overlays = {};
     for (const kind of ['keyboard', 'mouse'] as const) {
-      const src = skin.inputReactions?.[kind]?.overlay;
+      const src = this.inputReactions?.[kind]?.overlay;
       if (!src) continue;
       const ov = document.createElement('img');
       ov.className = 'input-overlay';
@@ -70,15 +92,17 @@ export class SpriteRenderer implements PetRenderer {
     for (const kind of ['keyboard', 'mouse'] as const) {
       const ov = this.overlays[kind];
       if (!ov) continue;
-      const during = this.skin.inputReactions?.[kind]?.showDuring ?? ['idle'];
+      const during = this.inputReactions?.[kind]?.showDuring ?? ['idle'];
       const allowed = during.includes(this.currentKey) || during.includes(this.current) || (during.includes('idle') && isIdleKey(this.currentKey));
       ov.classList.toggle('on', this.lit[kind] && allowed);
     }
   }
 
   has(a: AnyAction) {
-    return !!this.skin.actions[a];
+    return !!this.skin.actions[this.actionKey(a)];
   }
+
+  private actionKey(a: string) { return this.activeForm?.actions[a] ?? a; }
 
   private info(a: string): SkinActionInfo | undefined {
     return this.skin.actions[a];
@@ -101,22 +125,26 @@ export class SpriteRenderer implements PetRenderer {
 
   private release(except: string) {
     for (const key of [...this.cache.keys()]) {
-      if (!KEEP.has(key) && !isIdleKey(key) && key !== except) this.cache.delete(key);
+      if (!KEEP.has(key) && key !== this.actionKey('idle') && key !== except) this.cache.delete(key);
     }
   }
 
   /** 皮肤里所有的待机动作：idle 以及 idle_2、idle_sit 这类变体 */
   private idleKeys(): string[] {
+    // 一个形态声明了专用 idle，就保持这个形态，不能随机跳回无键鼠待机。
+    if (this.activeForm?.actions.idle) return [this.actionKey('idle')];
     return Object.keys(this.skin.actions).filter(isIdleKey);
   }
 
   /** 按权重随机挑一个待机动作，有多个时尽量不和上一个重复 */
   private pickIdle(): string {
     const keys = this.idleKeys();
-    if (keys.length <= 1) return 'idle';
+    if (keys.length <= 1) return keys[0] ?? 'idle';
     const pool = keys.filter((k) => k !== this.currentKey);
     const weight = (k: string) => Math.max(0, this.info(k)?.weight ?? 1);
-    let roll = Math.random() * pool.reduce((sum, k) => sum + weight(k), 0);
+    const total = pool.reduce((sum, k) => sum + weight(k), 0);
+    if (total <= 0) return this.actionKey('idle');
+    let roll = Math.random() * total;
     for (const k of pool) {
       roll -= weight(k);
       if (roll <= 0) return k;
@@ -125,9 +153,11 @@ export class SpriteRenderer implements PetRenderer {
   }
 
   play(action: AnyAction): number | null {
+    clearTimeout(this.blinkTimer);
+    this.generation++;
     const a = resolveAction(action, (x) => this.has(x));
     this.current = a;
-    if (a !== 'idle') return this.playKey(a, a);
+    if (a !== 'idle') return this.playKey(this.actionKey(a), a);
     this.idleSince = Date.now();
     return this.playKey(this.pickIdle(), a);
   }
@@ -139,8 +169,8 @@ export class SpriteRenderer implements PetRenderer {
     clearInterval(this.timer);
     this.release(key);
     const info = this.info(key)!;
-    const fps = info.fps ?? DEFAULT_FPS[a as ActionName] ?? 10;
-    const loop = info.loop ?? LOOPING.has(a as ActionName);
+    const fps = Math.max(0.5, Math.min(60, info.fps ?? DEFAULT_FPS[a as ActionName] ?? 10));
+    const loop = a === 'idle' || (info.loop ?? LOOPING.has(a as ActionName));
     const n = info.sheet ? info.sheetFrames : info.frames.length;
     const isIdle = a === 'idle' && this.idleKeys().length > 1;
     let i = 0;
@@ -160,7 +190,7 @@ export class SpriteRenderer implements PetRenderer {
         // 探头时，如果有看向各方向的帧就用它们
         if (a === 'peek') {
           const dir = this.lookDir();
-          const lf = dir && this.info(`peek_look_${dir}`)?.frames[0];
+          const lf = dir && this.info(this.actionKey(`peek_look_${dir}`))?.frames[0];
           if (lf) { this.img.src = convertFileSrc(lf); return; }
         }
         if (frames[i]) this.img.src = frames[i].src;
@@ -170,7 +200,7 @@ export class SpriteRenderer implements PetRenderer {
     if (n > 1 || a === 'peek' || isIdle) {
       this.timer = window.setInterval(() => {
         const next = i + 1;
-        // 待机时，每播完一轮（且至少过了 6 秒）就有一半机会换一个待机动作
+        // 待机时，每播完一轮（且至少过了 45 秒）就有一半机会换一个待机动作
         if (isIdle && next >= n && Date.now() - this.idleSince > IDLE_SWITCH_MS && Math.random() < 0.5) {
           this.idleSince = Date.now();
           this.playKey(this.pickIdle(), 'idle');
@@ -178,6 +208,7 @@ export class SpriteRenderer implements PetRenderer {
         }
         i = loop ? next % n : Math.min(next, n - 1);
         show();
+        if (!loop && next >= n - 1) clearInterval(this.timer);
       }, 1000 / fps);
     }
     return loop ? null : Math.round((n * 1000) / fps);
@@ -198,8 +229,14 @@ export class SpriteRenderer implements PetRenderer {
     if (this.current !== 'idle' || !this.has('blink')) return;
     const back = this.currentKey;
     const dur = this.play('blink') ?? 300;
+    const generation = this.generation;
     // 眨完眼回到刚才那个待机动作
-    setTimeout(() => { if (this.current === 'blink') { this.current = 'idle'; this.playKey(back, 'idle'); } }, dur);
+    this.blinkTimer = window.setTimeout(() => {
+      if (this.current === 'blink' && this.generation === generation) {
+        this.current = 'idle';
+        this.playKey(back, 'idle');
+      }
+    }, dur);
   }
 
   hitZone(x: number, y: number): 'head' | 'body' {
@@ -212,6 +249,10 @@ export class SpriteRenderer implements PetRenderer {
   }
 
   hitBox() {
+    const peek = this.skin.hitAreas?.peek;
+    if (this.current.startsWith('peek') && peek?.length === 4) {
+      return { x: peek[0] * this.k, y: peek[1] * this.k, w: (peek[2] - peek[0]) * this.k, h: (peek[3] - peek[1]) * this.k };
+    }
     const areas = [this.skin.hitAreas?.head, this.skin.hitAreas?.body].filter((a): a is number[] => !!a && a.length === 4);
     if (!areas.length) return { x: this.width * 0.1, y: this.height * 0.05, w: this.width * 0.8, h: this.height * 0.92 };
     const l = Math.min(...areas.map((a) => a[0])) * this.k;
@@ -235,6 +276,8 @@ export class SpriteRenderer implements PetRenderer {
 
   destroy() {
     clearInterval(this.timer);
+    clearTimeout(this.blinkTimer);
+    this.generation++;
     this.cache.clear();
     this.el.remove();
   }

@@ -12,6 +12,13 @@ export interface Settings {
   alwaysNotify: boolean;
   /** 预留：声音开关（第一版不可用） */
   sound: boolean;
+  /** 各皮肤独立保存的称呼和形态，以皮肤的 preferenceKey 为键 */
+  skinPreferences: Record<string, SkinPreferences>;
+}
+
+export interface SkinPreferences {
+  address: '哥哥' | '姐姐';
+  form: string;
 }
 
 export type ReminderKind = 'once' | 'interval' | 'daily';
@@ -76,6 +83,24 @@ export interface InputReaction {
 }
 export type InputKind = 'keyboard' | 'mouse';
 
+export type InputReactions = { keyboard: InputReaction | null; mouse: InputReaction | null };
+
+export interface SkinForm {
+  id: string;
+  label: string;
+  icon: string | null;
+  /** 标准动作 → 这个形态的动作；未声明的动作共用皮肤的原始动作 */
+  actions: Record<string, string>;
+  inputReactions: InputReactions;
+}
+
+export interface SkinIdleBehavior {
+  action: string;
+  bubble: string[];
+  weight: number;
+  cooldownMs: number;
+}
+
 export interface SkinInfo {
   id: string;
   dir: string;
@@ -84,7 +109,7 @@ export interface SkinInfo {
   frameSize: [number, number];
   displayWidth: number;
   mirror: boolean;
-  hitAreas: { head?: number[]; body?: number[] } | null;
+  hitAreas: { head?: number[]; body?: number[]; peek?: number[] } | null;
   anchors: { bubble?: number[]; bubbleSide?: 'top' | 'left' | 'right'; sign?: number[] } | null;
   actions: Record<string, SkinActionInfo>;
   preview: string | null;
@@ -93,7 +118,12 @@ export interface SkinInfo {
   interactions: SkinExtra[];
   snacks: SkinExtra[];
   hideDefaultSnacks: boolean;
-  inputReactions: { keyboard: InputReaction | null; mouse: InputReaction | null };
+  inputReactions: InputReactions;
+  preferenceKey: string;
+  ownerAddress: boolean;
+  defaultAddress: '哥哥' | '姐姐';
+  forms: SkinForm[];
+  idleBehaviors: SkinIdleBehavior[];
 }
 
 export interface AppInfo { debug: boolean; version: string; platform: string; data_dir: string }

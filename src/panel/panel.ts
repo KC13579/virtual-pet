@@ -1,5 +1,6 @@
 // 小窝窗口：首次起名 / 计时提醒 / 设置
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { DAIDAI_FACE_SVG } from '../pet/daidai/svg';
 import '../pet/daidai/daidai.css';
 import { api, on } from '../shared/ipc';
@@ -13,6 +14,7 @@ import {
   uid,
 } from '../shared/store';
 import type { Reminder, ReminderKind, SkinInfo } from '../shared/types';
+import { skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
 import './panel.css';
 
 const PRESETS: { title: string; kind: ReminderKind; minutes: number }[] = [
@@ -208,6 +210,8 @@ export async function startPanel(initial: string) {
       api.listSkins().catch(() => [] as SkinInfo[]),
     ]);
     const scales = [0.75, 1, 1.25, 1.5];
+    const selected = skins.find((s) => s.id === settings.skin);
+    const prefs = selected ? skinPreferences(settings, selected) : null;
     main.innerHTML = `
       <section class="card">
         <h2>猫咪</h2>
@@ -216,6 +220,16 @@ export async function startPanel(initial: string) {
           <div class="seg" id="s-scale">${scales.map((s) => `<button data-s="${s}" class="${settings.scale === s ? 'on' : ''}">${s * 100}%</button>`).join('')}</div>
         </div>
       </section>
+      ${selected && prefs && (selected.ownerAddress || selected.forms.length) ? `
+      <section class="card skin-personalization">
+        <h2>${esc(selected.name)} · 陪伴设置</h2>
+        ${selected.ownerAddress ? `<div class="field"><span>希望它怎么称呼你</span>
+          <div class="seg" id="s-address">${(['哥哥', '姐姐'] as const).map((a) => `<button data-address="${a}" class="${prefs.address === a ? 'on' : ''}" aria-pressed="${prefs.address === a}">${a}</button>`).join('')}</div>
+        </div><p class="hint">${prefs.address}，要吃零食！</p>` : ''}
+        ${selected.forms.length ? `<div class="field"><span>陪伴形态</span>
+          <div class="seg" id="s-form">${selected.forms.map((f) => `<button data-form="${esc(f.id)}" class="${prefs.form === f.id ? 'on' : ''}" aria-pressed="${prefs.form === f.id}">${esc(f.label)}</button>`).join('')}</div>
+        </div><p class="hint">也可以把鼠标放在桌宠身上，用侧边功能栏切换形态。</p>` : ''}
+      </section>` : ''}
       <section class="card">
         <h2>作息</h2>
         <div class="field"><span>吃饭时间</span>
@@ -256,6 +270,7 @@ export async function startPanel(initial: string) {
           ].join('')
         : '';
       return `<div class="skin ${on ? 'on' : ''} ${s.ok ? '' : 'bad'}" data-id="${esc(s.id)}">
+        ${s.info?.preview ? `<img class="skin-preview" src="${esc(convertFileSrc(s.info.preview))}" alt="" draggable="false" />` : ''}
         <div class="skin-head"><span class="dot"></span><b>${esc(s.name)}</b>${s.ok ? (on ? '<em>使用中</em>' : '') : '<em class="bad">有问题</em>'}</div>
         ${extrasLine(s.info)}
         ${msgs ? `<ul>${msgs}</ul>` : ''}</div>`;
@@ -270,6 +285,21 @@ export async function startPanel(initial: string) {
     }
 
     const save = () => saveSettings(settings);
+    if (selected) {
+      const savePreference = async (patch: Parameters<typeof withSkinPreferences>[2]) => {
+        const fresh = await loadSettings();
+        if (fresh.skin !== selected.id) return;
+        settings = withSkinPreferences(fresh, selected, patch);
+        await saveSettings(settings);
+        await render();
+      };
+      main.querySelectorAll<HTMLButtonElement>('#s-address button').forEach((b) =>
+        b.addEventListener('click', () => savePreference({ address: b.dataset.address as '哥哥' | '姐姐' })),
+      );
+      main.querySelectorAll<HTMLButtonElement>('#s-form button').forEach((b) =>
+        b.addEventListener('click', () => savePreference({ form: b.dataset.form! })),
+      );
+    }
     const nameEl = main.querySelector<HTMLInputElement>('#s-name')!;
     nameEl.addEventListener('change', () => {
       settings.name = nameEl.value.trim() || '呆呆';

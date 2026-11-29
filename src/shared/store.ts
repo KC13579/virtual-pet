@@ -11,11 +11,12 @@ export const DEFAULT_SETTINGS: Settings = {
   skin: 'default',
   alwaysNotify: false,
   sound: false,
+  skinPreferences: {},
 };
 
 export async function loadSettings(): Promise<Settings> {
   const s = await api.getData<Partial<Settings>>('settings');
-  return { ...DEFAULT_SETTINGS, ...(s ?? {}) };
+  return { ...DEFAULT_SETTINGS, ...(s ?? {}), skinPreferences: s?.skinPreferences ?? {} };
 }
 export const saveSettings = (s: Settings) => api.setData('settings', s);
 
