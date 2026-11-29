@@ -158,6 +158,7 @@
 - 用户数据目录：mac 是 `~/Library/Application Support/daidai-pet/skins/`，Windows 是 `%APPDATA%\daidai-pet\skins\`。
 
 **加载规则：**
+- 皮肤可以声明 `inputReactions`：用户敲键盘 / 点鼠标时叠加「发光」图片或循环播放动作。只检测是否有按键 / 点击（macOS 用系统空闲计时，Windows 用 GetAsyncKeyState），不读取按键内容、不需要权限；只有当前皮肤声明了才开启检测。默认呆呆不使用。
 - 皮肤可以在 `skin.json` 里声明专属互动（`interactions`，功能栏出现「互动」子菜单，最多 6 个）和额外零食（`snacks`，追加到「投食」子菜单，最多 3 个），可选 `hideDefaultSnacks` 隐藏内置零食；切换皮肤时功能栏随之重新加载。
 - 支持多个待机动作：`idle` 之外还可以有 `idle_2`、`idle_sit` 等变体，每次待机时按权重随机挑一个，播放一段时间后会换。
 - 最少只需要 `idle` 一个动作，缺少的动作按代替规则自动回退。

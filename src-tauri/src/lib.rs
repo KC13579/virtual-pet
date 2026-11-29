@@ -2,6 +2,7 @@
 //! 负责：窗口点击穿透、鼠标位置、系统空闲时间、本地数据存储、托盘菜单、皮肤扫描、开机自启。
 
 mod idle;
+mod input;
 mod skins;
 
 use serde::{Deserialize, Serialize};
@@ -207,6 +208,12 @@ fn app_info(app: AppHandle) -> AppInfo {
     }
 }
 
+/// 当前皮肤需要键盘 / 鼠标反应时开启检测，不需要时关闭
+#[tauri::command]
+fn set_input_watch(enabled: bool) {
+    input::ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// 前端调试日志（仅在设置了 DAIDAI_DEBUG 环境变量时输出）
 #[tauri::command]
 fn debug_log(msg: String) {
@@ -364,6 +371,7 @@ pub fn run() {
 
             build_tray(&handle)?;
             spawn_cursor_thread(handle.clone());
+            input::spawn(handle.clone());
             spawn_tick_thread(handle);
             Ok(())
         })
@@ -381,7 +389,8 @@ pub fn run() {
             set_autostart,
             app_info,
             set_tray_tooltip,
-            debug_log
+            debug_log,
+            set_input_watch
         ])
         .run(tauri::generate_context!())
         .expect("启动呆呆桌宠失败");

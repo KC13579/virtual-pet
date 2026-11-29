@@ -63,6 +63,19 @@ export interface SkinExtra {
   bubble: string[];
 }
 
+/** 用户敲键盘 / 点鼠标时，皮肤的反应 */
+export interface InputReaction {
+  /** 叠加在角色上的「发光」图片（绝对路径） */
+  overlay: string | null;
+  /** 输入期间循环播放的动作 */
+  action: string | null;
+  /** 停止输入后反应再保持多久（毫秒） */
+  holdMs: number;
+  /** 叠加图只在这些动作播放时显示（idle 包含所有待机变体） */
+  showDuring: string[];
+}
+export type InputKind = 'keyboard' | 'mouse';
+
 export interface SkinInfo {
   id: string;
   dir: string;
@@ -80,6 +93,7 @@ export interface SkinInfo {
   interactions: SkinExtra[];
   snacks: SkinExtra[];
   hideDefaultSnacks: boolean;
+  inputReactions: { keyboard: InputReaction | null; mouse: InputReaction | null };
 }
 
 export interface AppInfo { debug: boolean; version: string; platform: string; data_dir: string }

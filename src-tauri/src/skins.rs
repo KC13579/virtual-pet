@@ -57,6 +57,76 @@ pub struct SkinInfo {
     pub snacks: Vec<SkinExtra>,
     /// 隐藏内置的小鱼干 / 猫条 / 小饼干
     pub hide_default_snacks: bool,
+    /// 用户敲键盘 / 点鼠标时的反应
+    pub input_reactions: InputReactions,
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct InputReactions {
+    pub keyboard: Option<InputReaction>,
+    pub mouse: Option<InputReaction>,
+}
+
+/// 一种输入（键盘或鼠标）的反应
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InputReaction {
+    /// 叠加在角色上的「发光」图片（绝对路径）
+    pub overlay: Option<String>,
+    /// 输入期间循环播放的动作
+    pub action: Option<String>,
+    /// 停止输入后，反应再保持多少毫秒
+    pub hold_ms: u32,
+    /// 叠加图只在这些动作播放时显示
+    pub show_during: Vec<String>,
+}
+
+fn parse_input_reaction(v: &Value, kind: &str, label: &str, dir: &Path, s: &mut SkinInfo) -> Option<InputReaction> {
+    let item = v.get("inputReactions")?.get(kind)?;
+    if !item.is_object() {
+        s.warnings.push(format!("inputReactions.{kind} 应该是一个对象 {{ ... }}，已忽略"));
+        return None;
+    }
+    let [fw, fh] = s.frame_size;
+    let overlay = match item.get("overlay").and_then(Value::as_str) {
+        Some(rel) => {
+            let p = dir.join(rel);
+            let ext = ext_of(&p);
+            if !p.is_file() || !["png", "webp", "svg"].contains(&ext.as_str()) {
+                s.warnings.push(format!("{label}反应的叠加图 {rel} 找不到或格式不支持（png / webp / svg），已忽略这张图"));
+                None
+            } else if ext != "svg" && !matches!(imagesize::size(&p), Ok(sz) if sz.width as u32 == fw && sz.height as u32 == fh) {
+                s.warnings.push(format!("{label}反应的叠加图 {rel} 尺寸要和 frameSize（{fw}×{fh}）一样，已忽略这张图"));
+                None
+            } else {
+                Some(p.to_string_lossy().into_owned())
+            }
+        }
+        None => None,
+    };
+    let action = match item.get("action").and_then(Value::as_str) {
+        Some(a) if s.actions.contains_key(a) => Some(a.to_string()),
+        Some(a) => {
+            s.warnings.push(format!("{label}反应用到的动作 {a} 不存在（需要 actions/{a}/ 文件夹），已忽略这个动作"));
+            None
+        }
+        None => None,
+    };
+    if overlay.is_none() && action.is_none() {
+        s.warnings.push(format!("{label}反应既没有可用的 overlay 也没有可用的 action，不会生效"));
+        return None;
+    }
+    let hold_ms = item.get("hold").and_then(Value::as_u64).unwrap_or(150).clamp(0, 5000) as u32;
+    let mut show_during: Vec<String> = match item.get("showDuring").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+        None => vec!["idle".into()],
+    };
+    if let Some(a) = &action {
+        if !show_during.contains(a) {
+            show_during.push(a.clone());
+        }
+    }
+    Some(InputReaction { overlay, action, hold_ms, show_during })
 }
 
 /// 皮肤专属的互动或零食按钮
@@ -335,8 +405,15 @@ pub fn load(dir: &Path) -> SkinInfo {
     s.interactions = parse_extras(&v, "interactions", "专属互动", MAX_INTERACTIONS, dir, &mut s);
     s.snacks = parse_extras(&v, "snacks", "零食", MAX_EXTRA_SNACKS, dir, &mut s);
     s.hide_default_snacks = v.get("hideDefaultSnacks").and_then(Value::as_bool).unwrap_or(false);
+    s.input_reactions = InputReactions {
+        keyboard: parse_input_reaction(&v, "keyboard", "键盘", dir, &mut s),
+        mouse: parse_input_reaction(&v, "mouse", "鼠标", dir, &mut s),
+    };
 
-    let used: Vec<String> = s.interactions.iter().chain(s.snacks.iter()).map(|e| e.action.clone()).collect();
+    let mut used: Vec<String> = s.interactions.iter().chain(s.snacks.iter()).map(|e| e.action.clone()).collect();
+    for r in [&s.input_reactions.keyboard, &s.input_reactions.mouse].into_iter().flatten() {
+        used.extend(r.action.clone());
+    }
     for name in s.actions.keys() {
         if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) && !used.contains(name) {
             s.warnings.push(format!(
@@ -371,5 +448,9 @@ mod tests {
         assert_eq!(s.interactions.len(), 1);
         assert_eq!(s.snacks.len(), 1);
         assert!(s.interactions[0].icon.is_some());
+        let kb = s.input_reactions.keyboard.as_ref().expect("keyboard reaction");
+        assert!(kb.overlay.is_some());
+        assert_eq!(kb.show_during, vec!["idle".to_string()]);
+        assert!(s.input_reactions.mouse.as_ref().and_then(|m| m.overlay.as_ref()).is_some());
     }
 }

@@ -56,6 +56,16 @@
     }
   ],
   "hideDefaultSnacks": false,
+  "inputReactions": {
+    "keyboard": {
+      "overlay": "overlays/keyboard_lit.svg",
+      "hold": 150
+    },
+    "mouse": {
+      "overlay": "overlays/mouse_lit.svg",
+      "hold": 200
+    }
+  },
   "actions": {
     "spin": {
       "fps": 10

@@ -2,7 +2,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { resolveAction, type ActionName, type AnyAction } from '../actions';
 import type { Anchors, PetRenderer } from '../renderer';
-import type { SkinActionInfo, SkinInfo } from '../../shared/types';
+import type { InputKind, SkinActionInfo, SkinInfo } from '../../shared/types';
 
 /** 各动作默认是否循环、默认帧率（skin.json 没写时使用） */
 const LOOPING = new Set<ActionName>(['idle', 'lifted', 'remind', 'sleep', 'peek', 'run', 'talk']);
@@ -30,6 +30,9 @@ export class SpriteRenderer implements PetRenderer {
   private looks: { dx: number; dy: number } = { dx: 0, dy: 0 };
   private cache = new Map<string, HTMLImageElement[]>();
   private k: number; // 帧像素 → 显示像素
+  /** 键盘 / 鼠标反应的叠加图层 */
+  private overlays: Partial<Record<InputKind, HTMLImageElement>> = {};
+  private lit: Record<InputKind, boolean> = { keyboard: false, mouse: false };
 
   constructor(readonly skin: SkinInfo) {
     const [fw, fh] = skin.frameSize;
@@ -45,6 +48,32 @@ export class SpriteRenderer implements PetRenderer {
     this.sheetEl = document.createElement('div');
     this.sheetEl.style.cssText = 'position:absolute;inset:0;background-repeat:no-repeat;display:none;';
     this.el.append(this.img, this.sheetEl);
+    for (const kind of ['keyboard', 'mouse'] as const) {
+      const src = skin.inputReactions?.[kind]?.overlay;
+      if (!src) continue;
+      const ov = document.createElement('img');
+      ov.className = 'input-overlay';
+      ov.draggable = false;
+      ov.src = convertFileSrc(src);
+      this.el.appendChild(ov);
+      this.overlays[kind] = ov;
+    }
+  }
+
+  setInputLit(kind: InputKind, lit: boolean) {
+    this.lit[kind] = lit;
+    this.updateOverlays();
+  }
+
+  /** 叠加图只在 showDuring 列出的动作里显示，避免角色在跳、在吃东西时键盘还飘在原地 */
+  private updateOverlays() {
+    for (const kind of ['keyboard', 'mouse'] as const) {
+      const ov = this.overlays[kind];
+      if (!ov) continue;
+      const during = this.skin.inputReactions?.[kind]?.showDuring ?? ['idle'];
+      const allowed = during.includes(this.currentKey) || during.includes(this.current) || (during.includes('idle') && isIdleKey(this.currentKey));
+      ov.classList.toggle('on', this.lit[kind] && allowed);
+    }
   }
 
   has(a: AnyAction) {
@@ -106,6 +135,7 @@ export class SpriteRenderer implements PetRenderer {
   /** 播放某个动作文件夹（key 可以是 idle 的变体） */
   private playKey(key: string, a: AnyAction): number | null {
     this.currentKey = key;
+    this.updateOverlays();
     clearInterval(this.timer);
     this.release(key);
     const info = this.info(key)!;

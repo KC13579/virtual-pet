@@ -22,7 +22,7 @@ import { checkRoutine } from '../services/routine';
 import { api, on } from '../shared/ipc';
 import { LINES, pick } from '../shared/lines';
 import { loadPetState, loadSettings, savePetState } from '../shared/store';
-import type { PetState, Settings, SkinExtra } from '../shared/types';
+import type { InputKind, PetState, Settings, SkinExtra } from '../shared/types';
 import { Bubble } from '../ui/bubble';
 import { ICONS } from '../ui/icons';
 import { Toolbar, type ToolbarItem } from '../ui/toolbar';
@@ -697,8 +697,52 @@ export async function startPet() {
     }
   }
 
+  // ---------- 键盘 / 鼠标反应（皮肤声明了 inputReactions 才启用） ----------
+  const inputHandles: Record<InputKind, ActionHandle | null> = { keyboard: null, mouse: null };
+  const inputOffTimers: Record<InputKind, number> = { keyboard: 0, mouse: 0 };
+  const reactionFor = (kind: InputKind) =>
+    renderer instanceof SpriteRenderer ? renderer.skin.inputReactions?.[kind] ?? null : null;
+
+  function applyInputWatch() {
+    for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
+    api.setInputWatch(!!(reactionFor('keyboard') || reactionFor('mouse')));
+  }
+
+  function setInputLit(kind: InputKind, on: boolean) {
+    clearTimeout(inputOffTimers[kind]);
+    renderer.setInputLit?.(kind, on);
+    const action = reactionFor(kind)?.action;
+    if (on && action && !inputHandles[kind] && mode === 'normal' && !dragging) {
+      // 优先级比闲置小动作略高，比点击互动低：用户点猫咪时会打断它
+      inputHandles[kind] = ctl.request({
+        action,
+        priority: PRIORITY.idle + 5,
+        hold: true,
+        onEnd: () => (inputHandles[kind] = null),
+      });
+    } else if (!on && inputHandles[kind]) {
+      inputHandles[kind]!.release();
+      inputHandles[kind] = null;
+    }
+  }
+
+  on<Record<InputKind, boolean>>('input-activity', (st) => {
+    for (const kind of ['keyboard', 'mouse'] as const) {
+      const r = reactionFor(kind);
+      if (!r) continue;
+      if (st[kind]) {
+        if (sleeping) wakeUp();
+        setInputLit(kind, true);
+      } else {
+        clearTimeout(inputOffTimers[kind]);
+        inputOffTimers[kind] = window.setTimeout(() => setInputLit(kind, false), r.holdMs);
+      }
+    }
+  });
+
   // ---------- 设置变化 / 托盘 ----------
   async function swapSkin() {
+    for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
     const next = await createRenderer(settings.skin);
     renderer.destroy();
     renderer = next;
@@ -707,6 +751,7 @@ export async function startPet() {
     // 换皮肤后重新加载功能栏：专属互动 / 零食跟着皮肤走
     hideToolbar();
     toolbar.setItems(mainItems());
+    applyInputWatch();
     layout();
     await applyWindowSize();
   }
@@ -752,6 +797,7 @@ export async function startPet() {
   await win.show();
   api.setTrayTooltip(settings.name);
   idle.start();
+  applyInputWatch();
   syncHits();
   setTimeout(tick, 3000);
   if (!settings.named) setTimeout(() => api.openPanel('welcome'), 600);

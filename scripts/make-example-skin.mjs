@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 const root = new URL('../skins/example-sprite/', import.meta.url);
 rmSync(new URL('actions/', root), { recursive: true, force: true });
 rmSync(new URL('icons/', root), { recursive: true, force: true });
+rmSync(new URL('overlays/', root), { recursive: true, force: true });
 
 const body = ({ sx = 1, sy = 1, dy = 0, eyes = 'open', blush = 0.5, mouth = 'smile', heart = 0, dx = 0, berry = 0 }) => {
   const cx = 200 + dx, cy = 290 + dy;
@@ -70,6 +71,29 @@ mkdirSync(new URL('icons/', root), { recursive: true });
 writeFileSync(new URL('icons/spin.svg', root), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8A6552" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M17 2.5v4h4"/><circle cx="12" cy="12" r="2" fill="#F7A3B2" stroke="none"/></svg>\n`);
 writeFileSync(new URL('icons/strawberry.svg', root), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7c4.5 0 6 3.5 4.6 7-1.2 3.2-3.4 5.6-4.6 6.5-1.2-.9-3.4-3.3-4.6-6.5C6 10.5 7.5 7 12 7z" fill="#F0606E" stroke="#8A6552" stroke-width="1.6"/><path d="M8.5 6.5 12 8.5l3.5-2-1.5-2.5-2 1.5-2-1.5z" fill="#7CC07A" stroke="#4E8A4C" stroke-width="1.2" stroke-linejoin="round"/><g fill="#FFE7A0"><circle cx="10" cy="11.5" r=".9"/><circle cx="14" cy="11" r=".9"/><circle cx="12" cy="14.5" r=".9"/></g></svg>\n`);
 
+// 键盘 / 鼠标反应的叠加图：和帧一样是 400×400 的透明画布，只画「亮起来」的部分
+mkdirSync(new URL('overlays/', root), { recursive: true });
+const keys = [];
+for (let r = 0; r < 3; r++) {
+  for (let c = 0; c < 8; c++) {
+    const hue = ['#FFB3C1', '#FFD59E', '#B8E6C9', '#B5D8FF'][(r + c) % 4];
+    keys.push(`<rect x="${58 + c * 17}" y="${340 + r * 13}" width="13" height="9" rx="2.5" fill="${hue}"/>`);
+  }
+}
+writeFileSync(new URL('overlays/keyboard_lit.svg', root), `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs><filter id="glow" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="6"/></filter></defs>
+  <rect x="44" y="328" width="168" height="56" rx="10" fill="#FFE7A0" opacity=".7" filter="url(#glow)"/>
+  <rect x="50" y="332" width="156" height="50" rx="9" fill="#FFF8EC" stroke="#7A5444" stroke-width="5"/>
+  ${keys.join('')}
+</svg>\n`);
+writeFileSync(new URL('overlays/mouse_lit.svg', root), `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs><filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7"/></filter></defs>
+  <ellipse cx="318" cy="356" rx="30" ry="36" fill="#B5D8FF" opacity=".8" filter="url(#glow)"/>
+  <rect x="294" y="324" width="48" height="62" rx="24" fill="#FFF8EC" stroke="#7A5444" stroke-width="5"/>
+  <path d="M318 324 V350 M294 350 H342" stroke="#7A5444" stroke-width="4"/>
+  <path d="M297 348 V340 A21 21 0 0 1 315 327 V348 Z" fill="#9CCBFF"/>
+</svg>\n`);
+
 writeFileSync(new URL('skin.json', root), JSON.stringify({
   name: '团子（示例皮肤）',
   author: 'daidai-pet',
@@ -87,6 +111,11 @@ writeFileSync(new URL('skin.json', root), JSON.stringify({
     { id: 'strawberry', label: '草莓', icon: 'icons/strawberry.svg', action: 'snack_strawberry', bubble: ['草莓！酸酸甜甜～'] },
   ],
   hideDefaultSnacks: false,
+  // 用户敲键盘 / 点鼠标时的反应：叠加一张「亮起来」的图（也可以用 action 播放动作）
+  inputReactions: {
+    keyboard: { overlay: 'overlays/keyboard_lit.svg', hold: 150 },
+    mouse: { overlay: 'overlays/mouse_lit.svg', hold: 200 },
+  },
   actions: { spin: { fps: 10 }, snack_strawberry: { fps: 5 }, idle: { fps: 4 }, idle_2: { fps: 6 }, idle_3: { fps: 3, weight: 0.5 }, blink: { fps: 12 }, pat_head: { fps: 6 }, poke_body: { fps: 8 }, peek: { fps: 2 } },
   sounds: {},
 }, null, 2) + '\n');

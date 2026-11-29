@@ -28,5 +28,7 @@ export interface PetRenderer {
   anchors(): Anchors;
   /** 播放额外特效（爱心、星星），没有就忽略 */
   fx(kind: 'hearts' | 'sparkle'): void;
+  /** 用户敲键盘 / 点鼠标时点亮叠加图（只有声明了 inputReactions 的皮肤会用到） */
+  setInputLit?(kind: 'keyboard' | 'mouse', lit: boolean): void;
   destroy(): void;
 }
