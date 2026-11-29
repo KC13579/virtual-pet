@@ -158,6 +158,7 @@
 - 用户数据目录：mac 是 `~/Library/Application Support/daidai-pet/skins/`，Windows 是 `%APPDATA%\daidai-pet\skins\`。
 
 **加载规则：**
+- 支持多个待机动作：`idle` 之外还可以有 `idle_2`、`idle_sit` 等变体，每次待机时按权重随机挑一个，播放一段时间后会换。
 - 最少只需要 `idle` 一个动作，缺少的动作按代替规则自动回退。
 - 加载时会校验皮肤，帧尺寸不一致、缺少 idle 这类问题会在设置面板里用中文提示。
 - 动作按需加载，用完就从内存释放，保证内存占用低。

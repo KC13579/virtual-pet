@@ -32,6 +32,9 @@ const body = ({ sx = 1, sy = 1, dy = 0, eyes = 'open', blush = 0.5, mouth = 'smi
 
 const actions = {
   idle: [{}, { sy: 0.99, sx: 1.01 }, { sy: 0.98, sx: 1.02, dy: 2 }, { sy: 0.99, sx: 1.01 }],
+  // 待机变体：idle_2（左右晃晃）、idle_3（眯眼发呆）。程序每次待机会随机挑一个
+  idle_2: [{ dx: -6 }, { dx: -3, sy: 0.99 }, { dx: 0 }, { dx: 3, sy: 0.99 }, { dx: 6 }, { dx: 3, sy: 0.99 }, { dx: 0 }, { dx: -3, sy: 0.99 }],
+  idle_3: [{ eyes: 'happy', blush: 0.7 }, { eyes: 'happy', blush: 0.75, sy: 0.99, sx: 1.01 }, { eyes: 'happy', blush: 0.8, sy: 0.98, sx: 1.02 }, { eyes: 'happy', blush: 0.75, sy: 0.99, sx: 1.01 }],
   blink: [{ eyes: 'closed' }, { eyes: 'closed' }, {}],
   pat_head: [{ eyes: 'happy', sy: 0.94, sx: 1.05, dy: 6, blush: 0.9 }, { eyes: 'happy', blush: 0.9, heart: 0.1 },
     { eyes: 'happy', sy: 0.95, sx: 1.04, dy: 5, blush: 0.9, heart: 0.5 }, { eyes: 'happy', blush: 0.8, heart: 1 }],
@@ -54,7 +57,7 @@ writeFileSync(new URL('skin.json', root), JSON.stringify({
   mirror: true,
   hitAreas: { head: [70, 150, 330, 280], body: [70, 280, 330, 390] },
   anchors: { bubble: [200, 140], bubbleSide: 'top', sign: [200, 300] },
-  actions: { idle: { fps: 4 }, blink: { fps: 12 }, pat_head: { fps: 6 }, poke_body: { fps: 8 }, peek: { fps: 2 } },
+  actions: { idle: { fps: 4 }, idle_2: { fps: 6 }, idle_3: { fps: 3, weight: 0.5 }, blink: { fps: 12 }, pat_head: { fps: 6 }, poke_body: { fps: 8 }, peek: { fps: 2 } },
   sounds: {},
 }, null, 2) + '\n');
 console.log('example skin written');

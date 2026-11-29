@@ -49,6 +49,8 @@ export interface SkinActionInfo {
   sheetFrames: number;
   fps: number | null;
   loop: boolean | null;
+  /** 待机变体被随机选中的权重（默认 1） */
+  weight: number | null;
 }
 
 export interface SkinInfo {

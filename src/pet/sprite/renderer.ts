@@ -11,6 +11,9 @@ const DEFAULT_FPS: Partial<Record<ActionName, number>> = {
 };
 /** 常驻内存的动作，其余动作播放完后释放 */
 const KEEP = new Set(['idle', 'blink', 'peek', 'sleep']);
+/** 一个待机动作至少播放这么久，才可能换成另一个待机动作 */
+const IDLE_SWITCH_MS = 6000;
+const isIdleKey = (k: string) => k === 'idle' || /^idle_[A-Za-z0-9]+$/.test(k);
 
 export class SpriteRenderer implements PetRenderer {
   readonly el: HTMLElement;
@@ -21,6 +24,9 @@ export class SpriteRenderer implements PetRenderer {
   private sheetEl: HTMLDivElement;
   private timer = 0;
   private current: ActionName = 'idle';
+  private currentKey = 'idle';
+  /** 当前这个待机动作从什么时候开始播（眨眼不会重置它） */
+  private idleSince = 0;
   private looks: { dx: number; dy: number } = { dx: 0, dy: 0 };
   private cache = new Map<string, HTMLImageElement[]>();
   private k: number; // 帧像素 → 显示像素
@@ -66,39 +72,61 @@ export class SpriteRenderer implements PetRenderer {
 
   private release(except: string) {
     for (const key of [...this.cache.keys()]) {
-      if (!KEEP.has(key) && key !== except) this.cache.delete(key);
+      if (!KEEP.has(key) && !isIdleKey(key) && key !== except) this.cache.delete(key);
     }
+  }
+
+  /** 皮肤里所有的待机动作：idle 以及 idle_2、idle_sit 这类变体 */
+  private idleKeys(): string[] {
+    return Object.keys(this.skin.actions).filter(isIdleKey);
+  }
+
+  /** 按权重随机挑一个待机动作，有多个时尽量不和上一个重复 */
+  private pickIdle(): string {
+    const keys = this.idleKeys();
+    if (keys.length <= 1) return 'idle';
+    const pool = keys.filter((k) => k !== this.currentKey);
+    const weight = (k: string) => Math.max(0, this.info(k)?.weight ?? 1);
+    let roll = Math.random() * pool.reduce((sum, k) => sum + weight(k), 0);
+    for (const k of pool) {
+      roll -= weight(k);
+      if (roll <= 0) return k;
+    }
+    return pool[pool.length - 1];
   }
 
   play(action: ActionName): number | null {
     const a = resolveAction(action, (x) => this.has(x));
     this.current = a;
+    if (a !== 'idle') return this.playKey(a, a);
+    this.idleSince = Date.now();
+    return this.playKey(this.pickIdle(), a);
+  }
+
+  /** 播放某个动作文件夹（key 可以是 idle 的变体） */
+  private playKey(key: string, a: ActionName): number | null {
+    this.currentKey = key;
     clearInterval(this.timer);
-    this.release(a);
-    const info = this.info(a)!;
+    this.release(key);
+    const info = this.info(key)!;
     const fps = info.fps ?? DEFAULT_FPS[a] ?? 10;
     const loop = info.loop ?? LOOPING.has(a);
     const n = info.sheet ? info.sheetFrames : info.frames.length;
+    const isIdle = a === 'idle' && this.idleKeys().length > 1;
     let i = 0;
 
+    let show: () => void;
     if (info.sheet) {
       this.img.style.display = 'none';
       this.sheetEl.style.display = 'block';
       this.sheetEl.style.backgroundImage = `url("${convertFileSrc(info.sheet)}")`;
       this.sheetEl.style.backgroundSize = `${n * 100}% 100%`;
-      const show = () => (this.sheetEl.style.backgroundPosition = `${n > 1 ? (i / (n - 1)) * 100 : 0}% 0`);
-      show();
-      if (n > 1) {
-        this.timer = window.setInterval(() => {
-          i = loop ? (i + 1) % n : Math.min(i + 1, n - 1);
-          show();
-        }, 1000 / fps);
-      }
+      show = () => (this.sheetEl.style.backgroundPosition = `${n > 1 ? (i / (n - 1)) * 100 : 0}% 0`);
     } else {
       this.sheetEl.style.display = 'none';
       this.img.style.display = 'block';
-      const frames = this.load(a);
-      const show = () => {
+      const frames = this.load(key);
+      show = () => {
         // 探头时，如果有看向各方向的帧就用它们
         if (a === 'peek') {
           const dir = this.lookDir();
@@ -107,13 +135,20 @@ export class SpriteRenderer implements PetRenderer {
         }
         if (frames[i]) this.img.src = frames[i].src;
       };
-      show();
-      if (n > 1 || a === 'peek') {
-        this.timer = window.setInterval(() => {
-          i = loop ? (i + 1) % n : Math.min(i + 1, n - 1);
-          show();
-        }, 1000 / fps);
-      }
+    }
+    show();
+    if (n > 1 || a === 'peek' || isIdle) {
+      this.timer = window.setInterval(() => {
+        const next = i + 1;
+        // 待机时，每播完一轮（且至少过了 6 秒）就有一半机会换一个待机动作
+        if (isIdle && next >= n && Date.now() - this.idleSince > IDLE_SWITCH_MS && Math.random() < 0.5) {
+          this.idleSince = Date.now();
+          this.playKey(this.pickIdle(), 'idle');
+          return;
+        }
+        i = loop ? next % n : Math.min(next, n - 1);
+        show();
+      }, 1000 / fps);
     }
     return loop ? null : Math.round((n * 1000) / fps);
   }
@@ -131,8 +166,10 @@ export class SpriteRenderer implements PetRenderer {
 
   blink() {
     if (this.current !== 'idle' || !this.has('blink')) return;
+    const back = this.currentKey;
     const dur = this.play('blink') ?? 300;
-    setTimeout(() => { if (this.current === 'blink') this.play('idle'); }, dur);
+    // 眨完眼回到刚才那个待机动作
+    setTimeout(() => { if (this.current === 'blink') { this.current = 'idle'; this.playKey(back, 'idle'); } }, dur);
   }
 
   hitZone(x: number, y: number): 'head' | 'body' {

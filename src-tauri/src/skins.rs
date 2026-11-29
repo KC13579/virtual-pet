@@ -25,6 +25,14 @@ pub struct ActionInfo {
     pub fps: Option<f64>,
     #[serde(rename = "loop")]
     pub looping: Option<bool>,
+    /// 待机变体被随机选中的权重
+    pub weight: Option<f64>,
+}
+
+/// idle 的变体：idle_2、idle_sit 等（下划线后只能是字母或数字）
+fn is_idle_variant(name: &str) -> bool {
+    name.strip_prefix("idle_")
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -194,6 +202,7 @@ pub fn load(dir: &Path) -> SkinInfo {
                     frames: frames.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
                     fps: c.and_then(|c| c.get("fps")).and_then(Value::as_f64),
                     looping: c.and_then(|c| c.get("loop")).and_then(Value::as_bool),
+                    weight: c.and_then(|c| c.get("weight")).and_then(Value::as_f64),
                     ..Default::default()
                 },
             );
@@ -229,6 +238,7 @@ pub fn load(dir: &Path) -> SkinInfo {
                     sheet_frames: n,
                     fps: c.and_then(|c| c.get("fps")).and_then(Value::as_f64),
                     looping: c.and_then(|c| c.get("loop")).and_then(Value::as_bool),
+                    weight: c.and_then(|c| c.get("weight")).and_then(Value::as_f64),
                     ..Default::default()
                 },
             );
@@ -239,9 +249,24 @@ pub fn load(dir: &Path) -> SkinInfo {
         s.errors.insert(0, "找不到必需的动作 idle（需要 actions/idle/ 文件夹，至少放 1 张图）".into());
     }
     for name in s.actions.keys() {
-        if !KNOWN_ACTIONS.contains(&name.as_str()) {
+        if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) {
             s.warnings.push(format!("不认识的动作名「{name}」，它不会被用到（检查一下拼写？）"));
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_idle_variant;
+
+    #[test]
+    fn idle_variant_names() {
+        assert!(is_idle_variant("idle_2"));
+        assert!(is_idle_variant("idle_sit"));
+        assert!(!is_idle_variant("idle"));
+        assert!(!is_idle_variant("idle_"));
+        assert!(!is_idle_variant("idle_two-b"));
+        assert!(!is_idle_variant("idler"));
+    }
 }

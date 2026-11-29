@@ -36,6 +36,13 @@
     "idle": {
       "fps": 4
     },
+    "idle_2": {
+      "fps": 6
+    },
+    "idle_3": {
+      "fps": 3,
+      "weight": 0.5
+    },
     "blink": {
       "fps": 12
     },
