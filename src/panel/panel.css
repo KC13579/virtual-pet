@@ -148,6 +148,9 @@ main { padding: 12px 18px 20px; }
 .skins { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .skin { padding: 9px 12px; border-radius: 14px; border: 1.5px solid var(--line); cursor: pointer; background: #FFFDFB; }
 .skin:hover { border-color: #E8C3A6; }
+.skin-preview { width: 64px; height: 64px; object-fit: contain; float: right; margin: -4px -3px 0 6px; }
+.skin::after { content: ''; display: block; clear: both; }
+.skin-personalization .hint + .field { margin-top: 12px; }
 .skin.on { border-color: var(--accent); background: #FFF4EA; }
 .skin.bad { cursor: default; }
 .skin-head { display: flex; align-items: center; gap: 8px; }

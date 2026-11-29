@@ -24,13 +24,13 @@ html, body {
 /* 呼吸：整体轻微起伏。作用在 HTML 元素上，由 GPU 合成，几乎不耗 CPU */
 .pet-breathe {
   transform-origin: 50% 96%;
-  animation: breathe 3.4s ease-in-out infinite;
+  animation: breathe 8s ease-in-out infinite;
   will-change: transform;
 }
-#stage.sleeping .pet-breathe { animation-duration: 5s; }
+#stage.sleeping .pet-breathe { animation-duration: 12s; }
 @keyframes breathe {
   0%, 100% { transform: scale(1, 1); }
-  50% { transform: scale(1.012, 1.022); }
+  50% { transform: scale(1.004, 1.008); }
 }
 
 /* 皮肤的键盘 / 鼠标发光叠加图 */
@@ -57,6 +57,7 @@ html, body {
   animation: signHop 1.6s ease-in-out infinite;
 }
 .sign-text.show { opacity: 1; }
+.sign-text.sprite-sign { animation: none; }
 @keyframes signHop {
   0%, 40%, 100% { transform: translate(-50%, -50%); }
   12% { transform: translate(-50%, calc(-50% - 10px)); }
@@ -180,4 +181,4 @@ html, body {
 .bubble-btns button:hover { filter: brightness(1.04); transform: translateY(-1px); }
 
 /* 探头时整个舞台不画阴影等多余内容 */
-#stage.peeking .pet-breathe { animation-duration: 4s; }
+#stage.peeking .pet-breathe { animation-duration: 8s; }

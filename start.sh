@@ -21,7 +21,7 @@ fi
 need_build=false
 if [ ! -d "$APP" ] || [ "$1" = "--rebuild" ]; then
   need_build=true
-elif [ -n "$(find src src-tauri/src src-tauri/tauri.conf.json index.html -newer "$APP" -type f 2>/dev/null | head -1)" ]; then
+elif [ -n "$(find src src-tauri/src src-tauri/tauri.conf.json index.html scripts skins/private/pangpang -newer "$APP" -type f 2>/dev/null | head -1)" ]; then
   pink "发现代码有更新，重新编译一下…"
   need_build=true
 fi
@@ -47,7 +47,11 @@ if $need_build; then
     npm install --no-fund --no-audit
   fi
   pink "🔨 正在编译呆呆（第一次大约需要 3~5 分钟，之后就很快了）…"
-  npx tauri build --bundles app
+  if [ -f skins/private/pangpang-art-review/ART_INVENTORY.json ] || [ -f skins/private/pangpang/skin.json ]; then
+    node scripts/prepare-pangpang.mjs --bundle
+  else
+    npx tauri build --bundles app
+  fi
 fi
 
 pkill -x daidai-pet >/dev/null 2>&1 || true

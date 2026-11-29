@@ -21,7 +21,8 @@ import { ReminderService } from '../services/reminders';
 import { checkRoutine } from '../services/routine';
 import { api, on } from '../shared/ipc';
 import { LINES, pick } from '../shared/lines';
-import { loadPetState, loadSettings, savePetState } from '../shared/store';
+import { loadPetState, loadSettings, savePetState, saveSettings } from '../shared/store';
+import { skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
 import type { InputKind, PetState, Settings, SkinExtra } from '../shared/types';
 import { Bubble } from '../ui/bubble';
 import { ICONS } from '../ui/icons';
@@ -61,10 +62,18 @@ export async function startPet() {
   const hitbox = stage.querySelector<HTMLDivElement>('.pet-hitbox')!;
 
   // ---------- 状态 ----------
-  let renderer: PetRenderer = await createRenderer(settings.skin);
+  let renderer: PetRenderer = await createRenderer(settings);
   breathe.appendChild(renderer.el);
   const ctl = new Controller(renderer);
-  const idle = new IdleScheduler(ctl, () => renderer);
+  const idle = new IdleScheduler(ctl, () => renderer, () => skinInfo()?.idleBehaviors ?? [], (b) => {
+    if (b.bubble.length) bubble.show(line(b.bubble), { duration: 3500 });
+  });
+  function skinInfo() { return renderer instanceof SpriteRenderer ? renderer.skin : null; }
+  function address() {
+    const info = skinInfo();
+    return info?.ownerAddress ? skinPreferences(settings, info).address : '你';
+  }
+  const line = (lines: string[]) => pick(lines, settings.name, address());
   let mode: Mode = 'normal';
   let side: 'left' | 'right' = 'right';
   let peekOut = false;
@@ -125,6 +134,7 @@ export async function startPet() {
     hitbox.style.height = `${hb.h}px`;
 
     const sa = renderer.anchors().sign;
+    signText.classList.toggle('sprite-sign', renderer instanceof SpriteRenderer);
     signText.style.left = `${flipped ? w - sa.x : sa.x}px`;
     signText.style.top = `${sa.y}px`;
     if (bubble.visible) bubble.position();
@@ -306,6 +316,17 @@ export async function startPet() {
     if (skinExtras().interactions.length) {
       items.push({ id: 'play', label: '互动', icon: ICONS.play, onClick: () => setToolbarItems(interactionItems()) });
     }
+    const info = skinInfo();
+    if (info && info.forms.length > 1) {
+      const current = skinPreferences(settings, info).form;
+      const next = info.forms[(info.forms.findIndex((f) => f.id === current) + 1) % info.forms.length];
+      items.push({
+        id: 'form',
+        label: `切换至${next.label}`,
+        icon: extraIcon(next.icon, ICONS.play),
+        onClick: () => changeForm(next.id),
+      });
+    }
     items.push(
       { id: 'timer', label: '计时提醒', icon: ICONS.timer, onClick: () => api.openPanel('reminders') },
       { id: 'hide', label: '躲起来', icon: ICONS.hide, onClick: () => hidePet() },
@@ -345,6 +366,20 @@ export async function startPet() {
     ];
   }
 
+  async function changeForm(form: string) {
+    const info = skinInfo();
+    if (!info) return;
+    try {
+      // 从磁盘重新读取，避免覆盖设置窗口刚修改的名字、称呼等选项。
+      const fresh = await loadSettings();
+      if (fresh.skin !== settings.skin) return;
+      await saveSettings(withSkinPreferences(fresh, info, { form }));
+    } catch (error) {
+      api.log(`切换形态失败：${error}`);
+      if (!ctl.busy) bubble.show('没有保存成功，请再试一次～');
+    }
+  }
+
   /** 换按钮列表；功能栏开着时重新摆放位置（列表长短会变） */
   function setToolbarItems(items: ToolbarItem[]) {
     toolbar.setItems(items);
@@ -368,7 +403,7 @@ export async function startPet() {
       action: it.action,
       priority: PRIORITY.interact + 2,
       onStart: () => {
-        if (it.bubble.length) bubble.show(pick(it.bubble, settings.name), { duration: 2500 });
+        if (it.bubble.length) bubble.show(line(it.bubble), { duration: 3000 });
         audio.play('meow');
       },
     });
@@ -446,12 +481,12 @@ export async function startPet() {
       ctl.request({ action: 'full', priority: PRIORITY.snack, onStart: () => bubble.show(pick(LINES.full, settings.name)) });
       return;
     }
-    feeds.push(now);
     ctl.request({
       action,
       priority: PRIORITY.snack,
       onStart: () => {
-        if (lines.length) bubble.show(pick(lines, settings.name), { duration: 3000 });
+        feeds.push(Date.now());
+        if (lines.length) bubble.show(line(lines), { duration: 3000 });
         audio.play('snack');
       },
       onEnd: () => renderer.fx('hearts'),
@@ -701,7 +736,7 @@ export async function startPet() {
   const inputHandles: Record<InputKind, ActionHandle | null> = { keyboard: null, mouse: null };
   const inputOffTimers: Record<InputKind, number> = { keyboard: 0, mouse: 0 };
   const reactionFor = (kind: InputKind) =>
-    renderer instanceof SpriteRenderer ? renderer.skin.inputReactions?.[kind] ?? null : null;
+    renderer instanceof SpriteRenderer ? renderer.inputReactions?.[kind] ?? null : null;
 
   function applyInputWatch() {
     for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
@@ -712,7 +747,7 @@ export async function startPet() {
     clearTimeout(inputOffTimers[kind]);
     renderer.setInputLit?.(kind, on);
     const action = reactionFor(kind)?.action;
-    if (on && action && !inputHandles[kind] && mode === 'normal' && !dragging) {
+    if (on && action && !inputHandles[kind] && mode === 'normal' && !dragging && ctl.base === 'idle') {
       // 优先级比闲置小动作略高，比点击互动低：用户点猫咪时会打断它
       inputHandles[kind] = ctl.request({
         action,
@@ -743,11 +778,12 @@ export async function startPet() {
   // ---------- 设置变化 / 托盘 ----------
   async function swapSkin() {
     for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
-    const next = await createRenderer(settings.skin);
+    const next = await createRenderer(settings);
     renderer.destroy();
     renderer = next;
     breathe.appendChild(renderer.el);
     ctl.setRenderer(renderer);
+    idle.reset();
     // 换皮肤后重新加载功能栏：专属互动 / 零食跟着皮肤走
     hideToolbar();
     toolbar.setItems(mainItems());
@@ -766,6 +802,20 @@ export async function startPet() {
         await applyWindowSize();
       }
       if (prev.skin !== settings.skin) await swapSkin();
+      else if (renderer instanceof SpriteRenderer) {
+        const before = skinPreferences(prev, renderer.skin);
+        const after = skinPreferences(settings, renderer.skin);
+        if (before.form !== after.form) {
+          for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
+          renderer.setForm(after.form);
+          applyInputWatch();
+          setToolbarItems(mainItems());
+          layout();
+        }
+        if (before.address !== after.address && renderer.skin.ownerAddress && !ctl.busy) {
+          bubble.show(`${after.address}，记住啦～`, { duration: 2500 });
+        }
+      }
       if (!prev.named && settings.named) {
         ctl.request({ action: 'pat_head', priority: PRIORITY.interact });
         bubble.show(pick(LINES.hello, settings.name), { duration: 3500 });
@@ -803,12 +853,13 @@ export async function startPet() {
   if (!settings.named) setTimeout(() => api.openPanel('welcome'), 600);
 }
 
-async function createRenderer(skin: string): Promise<PetRenderer> {
+async function createRenderer(settings: Settings): Promise<PetRenderer> {
+  const skin = settings.skin;
   if (skin && skin !== 'default') {
     try {
       const info = (await api.listSkins()).find((s) => s.id === skin);
       if (info && !info.errors.length) {
-        const r = new SpriteRenderer(info) as SpriteRenderer & { skinMirror?: boolean };
+        const r = new SpriteRenderer(info, skinPreferences(settings, info).form) as SpriteRenderer & { skinMirror?: boolean };
         r.skinMirror = info.mirror;
         return r;
       }

@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +59,103 @@ pub struct SkinInfo {
     pub hide_default_snacks: bool,
     /// 用户敲键盘 / 点鼠标时的反应
     pub input_reactions: InputReactions,
+    pub preference_key: String,
+    pub owner_address: bool,
+    pub default_address: String,
+    pub forms: Vec<SkinForm>,
+    pub idle_behaviors: Vec<IdleBehavior>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinForm {
+    pub id: String,
+    pub label: String,
+    pub icon: Option<String>,
+    pub actions: BTreeMap<String, String>,
+    pub input_reactions: InputReactions,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct IdleBehavior {
+    pub action: String,
+    pub bubble: Vec<String>,
+    pub weight: f64,
+    pub cooldown_ms: u32,
+}
+
+fn lines(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::String(t)) => vec![t.clone()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+        _ => vec![],
+    }
+}
+
+fn parse_forms(v: &Value, dir: &Path, s: &mut SkinInfo) -> Vec<SkinForm> {
+    let Some(list) = v.get("forms") else { return vec![] };
+    let Some(list) = list.as_array() else {
+        s.warnings.push("forms 应该是一个列表，已忽略".into());
+        return vec![];
+    };
+    let mut out: Vec<SkinForm> = vec![];
+    for item in list.iter().take(6) {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        let label = item.get("label").and_then(Value::as_str).unwrap_or("").trim();
+        if !is_valid_name(id) || label.is_empty() || out.iter().any(|f| f.id == id) {
+            s.warnings.push("形态缺少有效的 id / label，或 id 重复，已忽略".into());
+            continue;
+        }
+        let mut actions = BTreeMap::new();
+        if let Some(map) = item.get("actions").and_then(Value::as_object) {
+            for (from, to) in map {
+                if let Some(to) = to.as_str().filter(|to| s.actions.contains_key(*to)) {
+                    if is_valid_name(from) { actions.insert(from.clone(), to.to_string()); }
+                } else {
+                    s.warnings.push(format!("形态「{label}」的动作映射 {from} 指向不存在的动作，已忽略"));
+                }
+            }
+        }
+        let icon = item.get("icon").and_then(Value::as_str).and_then(|rel| {
+            let p = dir.join(rel);
+            (p.is_file() && FRAME_EXT.contains(&ext_of(&p).as_str())).then(|| p.to_string_lossy().into_owned())
+        });
+        let input_reactions = InputReactions {
+            keyboard: parse_input_reaction(item, "keyboard", "键盘", dir, s),
+            mouse: parse_input_reaction(item, "mouse", "鼠标", dir, s),
+        };
+        out.push(SkinForm { id: id.to_string(), label: label.to_string(), icon, actions, input_reactions });
+    }
+    out
+}
+
+fn parse_idle_behaviors(v: &Value, s: &mut SkinInfo) -> Vec<IdleBehavior> {
+    let Some(list) = v.get("idleBehaviors") else { return vec![] };
+    let Some(list) = list.as_array() else {
+        s.warnings.push("idleBehaviors 应该是一个列表，已忽略".into());
+        return vec![];
+    };
+    let mut out: Vec<IdleBehavior> = vec![];
+    for item in list.iter().take(12) {
+        let action = item.get("action").and_then(Value::as_str).unwrap_or("");
+        if !s.actions.contains_key(action) || out.iter().any(|b| b.action == action) {
+            s.warnings.push(format!("随机动作「{action}」不存在或重复，已忽略"));
+            continue;
+        }
+        let weight = item.get("weight").and_then(Value::as_f64).unwrap_or(1.0);
+        if !weight.is_finite() || weight <= 0.0 {
+            s.warnings.push(format!("随机动作「{action}」的 weight 必须大于 0，已忽略"));
+            continue;
+        }
+        out.push(IdleBehavior {
+            action: action.to_string(),
+            bubble: lines(item.get("bubble")),
+            weight: weight.min(100.0),
+            cooldown_ms: item.get("cooldown").and_then(Value::as_u64).unwrap_or(60_000).clamp(8000, 3_600_000) as u32,
+        });
+    }
+    out
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -208,15 +305,31 @@ fn parse_extras(v: &Value, key: &str, kind: &str, max: usize, dir: &Path, s: &mu
 }
 
 /// 扫描若干个根目录，每个含 skin.json 的子文件夹就是一个皮肤
+/// 私人发行版可指定首次启动时使用的角色；已有用户设置不受影响。
+pub fn bundled_defaults(resources: &Path) -> Option<Value> {
+    let config: Value = serde_json::from_str(&fs::read_to_string(resources.join("skins/defaults.json")).ok()?).ok()?;
+    let key = config.get("preferenceKey")?.as_str()?;
+    let skin = scan(&[resources.join("skins")]).into_iter()
+        .find(|s| s.preference_key == key && s.errors.is_empty())?;
+    Some(serde_json::json!({
+        "name": config.get("name").and_then(Value::as_str).unwrap_or(&skin.name),
+        "skin": skin.id
+    }))
+}
+
+/// 扫描若干个根目录，每个含 skin.json 的子文件夹就是一个皮肤
 pub fn scan(roots: &[PathBuf]) -> Vec<SkinInfo> {
     let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
     for root in roots {
         let Ok(rd) = fs::read_dir(root) else { continue };
         let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
         dirs.sort();
         for d in dirs {
             if d.join("skin.json").is_file() {
-                out.push(load(&d));
+                let skin = load(&d);
+                // 用户安装的皮肤优先于仓库和应用内置的同一皮肤。
+                if seen.insert(skin.preference_key.clone()) { out.push(skin); }
             }
         }
     }
@@ -250,6 +363,8 @@ pub fn load(dir: &Path) -> SkinInfo {
     let dir_str = dir.to_string_lossy().into_owned();
     let mut s = SkinInfo {
         id: dir_str.clone(),
+        preference_key: dir_str.clone(),
+        default_address: "姐姐".into(),
         dir: dir_str,
         name: file_name(dir),
         display_width: 200.0,
@@ -409,11 +524,27 @@ pub fn load(dir: &Path) -> SkinInfo {
         keyboard: parse_input_reaction(&v, "keyboard", "键盘", dir, &mut s),
         mouse: parse_input_reaction(&v, "mouse", "鼠标", dir, &mut s),
     };
+    s.preference_key = v.get("preferenceKey").and_then(Value::as_str)
+        .filter(|key| is_valid_name(key)).unwrap_or(&s.id).to_string();
+    s.owner_address = v.get("ownerAddress").and_then(Value::as_bool).unwrap_or(false);
+    s.default_address = match v.get("defaultAddress").and_then(Value::as_str) {
+        Some("哥哥") => "哥哥",
+        _ => "姐姐",
+    }.to_string();
+    s.forms = parse_forms(&v, dir, &mut s);
+    s.idle_behaviors = parse_idle_behaviors(&v, &mut s);
 
     let mut used: Vec<String> = s.interactions.iter().chain(s.snacks.iter()).map(|e| e.action.clone()).collect();
     for r in [&s.input_reactions.keyboard, &s.input_reactions.mouse].into_iter().flatten() {
         used.extend(r.action.clone());
     }
+    for f in &s.forms {
+        used.extend(f.actions.values().cloned());
+        for r in [&f.input_reactions.keyboard, &f.input_reactions.mouse].into_iter().flatten() {
+            used.extend(r.action.clone());
+        }
+    }
+    used.extend(s.idle_behaviors.iter().map(|b| b.action.clone()));
     for name in s.actions.keys() {
         if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) && !used.contains(name) {
             s.warnings.push(format!(
@@ -426,7 +557,7 @@ pub fn load(dir: &Path) -> SkinInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_idle_variant, load};
+    use super::{is_idle_variant, load, scan};
     use std::path::Path;
 
     #[test]
@@ -452,5 +583,105 @@ mod tests {
         assert!(kb.overlay.is_some());
         assert_eq!(kb.show_during, vec!["idle".to_string()]);
         assert!(s.input_reactions.mouse.as_ref().and_then(|m| m.overlay.as_ref()).is_some());
+    }
+
+    fn fixture(config: serde_json::Value) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pet-skin-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        for name in ["idle", "blink", "keyboard_idle", "keyboard_blink", "typing", "mousing", "beg_snack"] {
+            std::fs::create_dir_all(dir.join("actions").join(name)).unwrap();
+            std::fs::write(dir.join("actions").join(name).join("001.svg"),
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"/>"#).unwrap();
+        }
+        let mut v = serde_json::json!({
+            "name": "测试猫", "frameSize": [400,400],
+            "interactions": [{"action":"beg_snack", "label":"讨零食"}]
+        });
+        for (key, value) in config.as_object().unwrap() { v[key] = value.clone(); }
+        std::fs::write(dir.join("skin.json"), v.to_string()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn forms_and_automatic_bubbles_are_validated() {
+        let dir = fixture(serde_json::json!({
+            "preferenceKey":"test_cat", "ownerAddress":true, "defaultAddress":"哥哥",
+            "forms":[
+                {"id":"companion","label":"陪伴"},
+                {"id":"keyboard","label":"键鼠","actions":{"idle":"keyboard_idle","blink":"keyboard_blink"},
+                 "inputReactions":{"keyboard":{"action":"typing","hold":650},"mouse":{"action":"mousing"}}},
+                {"id":"keyboard","label":"重复"},
+                {"id":"bad","label":"无效映射","actions":{"idle":"missing"}}
+            ],
+            "idleBehaviors":[
+                {"action":"beg_snack","bubble":"{address}，要吃零食！","weight":3,"cooldown":90000},
+                {"action":"missing"},{"action":"beg_snack"}
+            ]
+        }));
+        let s = load(&dir);
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        assert_eq!(s.preference_key,"test_cat");
+        assert!(s.owner_address);
+        assert_eq!(s.default_address,"哥哥");
+        assert_eq!(s.forms.len(),3);
+        assert_eq!(s.forms[1].actions["idle"],"keyboard_idle");
+        assert!(s.forms[0].input_reactions.keyboard.is_none());
+        assert_eq!(s.forms[1].input_reactions.keyboard.as_ref().unwrap().hold_ms,650);
+        assert!(s.forms[2].actions.is_empty());
+        assert_eq!(s.idle_behaviors.len(),1);
+        assert_eq!(s.idle_behaviors[0].bubble,vec!["{address}，要吃零食！"]);
+        assert_eq!(s.idle_behaviors[0].cooldown_ms,90000);
+        assert!(!s.warnings.iter().any(|w| w.contains("不认识的动作名「keyboard_idle」")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn random_behavior_bounds_and_duplicate_skins() {
+        let dir = fixture(serde_json::json!({
+            "preferenceKey":"same_cat",
+            "idleBehaviors":[{"action":"beg_snack","weight":-1},{"action":"typing","weight":999,"cooldown":1}]
+        }));
+        let s=load(&dir);
+        assert_eq!(s.idle_behaviors.len(),1);
+        assert_eq!(s.idle_behaviors[0].weight,100.0);
+        assert_eq!(s.idle_behaviors[0].cooldown_ms,8000);
+        // 两个根目录发现同一个皮肤时，只保留优先级更高的一份。
+        let parent=dir.parent().unwrap().to_path_buf();
+        let unique=scan(&[parent.clone(),parent]);
+        assert_eq!(unique.iter().filter(|s| s.preference_key=="same_cat").count(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn private_pangpang_pack_when_present() {
+        let dir=Path::new(env!("CARGO_MANIFEST_DIR")).join("../skins/private/pangpang");
+        if !dir.join("skin.json").is_file() { return; } // 公共仓库不包含私人美术。
+        let s=load(&dir);
+        assert!(s.errors.is_empty(), "errors: {:?}",s.errors);
+        assert!(s.warnings.is_empty(), "warnings: {:?}",s.warnings);
+        for name in super::KNOWN_ACTIONS { assert!(s.actions.contains_key(*name), "missing {name}"); }
+        assert_eq!(s.actions.len(),48);
+        assert_eq!(s.forms.len(),2);
+        assert_eq!(s.interactions.len(),6);
+        assert_eq!(s.snacks.len(),3);
+        assert_eq!(s.idle_behaviors.len(),6);
+        assert!(s.input_reactions.keyboard.is_none());
+    }
+
+    #[test]
+    fn bundled_defaults_resolve_installation_path() {
+        let dir = fixture(serde_json::json!({"preferenceKey":"packaged_cat"}));
+        let resources = dir.with_extension("resources");
+        std::fs::create_dir_all(resources.join("skins")).unwrap();
+        let installed = resources.join("skins").join("cat");
+        std::fs::rename(&dir, &installed).unwrap();
+        let defaults = resources.join("skins/defaults.json");
+        std::fs::write(&defaults, r#"{"name":"胖胖","preferenceKey":"packaged_cat"}"#).unwrap();
+        let result = super::bundled_defaults(&resources).unwrap();
+        assert_eq!(result["name"], "胖胖");
+        assert_eq!(result["skin"], installed.to_string_lossy().as_ref());
+        std::fs::write(&defaults, r#"{"name":"胖胖","preferenceKey":"missing"}"#).unwrap();
+        assert!(super::bundled_defaults(&resources).is_none());
+        std::fs::remove_dir_all(resources).unwrap();
     }
 }

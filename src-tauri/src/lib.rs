@@ -83,6 +83,10 @@ fn skin_roots(app: &AppHandle) -> Vec<PathBuf> {
         roots.push(repo.join("private"));
         roots.push(repo);
     }
+    // 私人构建可以把皮肤随应用分发，移走仓库后也能读取。
+    if let Ok(resources) = app.path().resource_dir() {
+        roots.push(resources.join("skins"));
+    }
     roots
 }
 
@@ -126,7 +130,7 @@ fn set_data(app: AppHandle, state: tauri::State<AppState>, key: String, value: V
 }
 
 #[tauri::command]
-fn open_panel(app: AppHandle, view: String) -> Result<(), String> {
+async fn open_panel(app: AppHandle, view: String) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("panel") {
         let _ = w.emit("navigate", view);
         let _ = w.unminimize();
@@ -315,10 +319,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "reminders" => {
-                let _ = open_panel(app.clone(), "reminders".into());
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = open_panel(app, "reminders".into()).await;
+                });
             }
             "settings" => {
-                let _ = open_panel(app.clone(), "settings".into());
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = open_panel(app, "settings".into()).await;
+                });
             }
             "quit" => {
                 let _ = app.emit_to("main", "tray", "quit");
@@ -358,10 +368,17 @@ pub fn run() {
             let root = data_root(&handle);
             let _ = fs::create_dir_all(root.join("skins"));
             let data_file = root.join("data.json");
-            let data: HashMap<String, Value> = fs::read_to_string(&data_file)
+            let mut data: HashMap<String, Value> = fs::read_to_string(&data_file)
                 .ok()
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
+            if !data.contains_key("settings") {
+                if let Ok(resources) = app.path().resource_dir() {
+                    if let Some(defaults) = skins::bundled_defaults(&resources) {
+                        data.insert("settings".into(), defaults);
+                    }
+                }
+            }
             app.manage(AppState {
                 hit: Mutex::new(HitState::default()),
                 data: Mutex::new(data),

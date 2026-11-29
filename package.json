@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "node --import ./scripts/test-loader.mjs --test tests/skin-behavior.test.ts",
+    "prepare:pangpang": "node scripts/prepare-pangpang.mjs",
+    "build:pangpang": "node scripts/prepare-pangpang.mjs --bundle"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
