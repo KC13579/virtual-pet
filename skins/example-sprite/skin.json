@@ -1,0 +1,53 @@
+{
+  "name": "团子（示例皮肤）",
+  "author": "daidai-pet",
+  "frameSize": [
+    400,
+    400
+  ],
+  "displayWidth": 180,
+  "mirror": true,
+  "hitAreas": {
+    "head": [
+      70,
+      150,
+      330,
+      280
+    ],
+    "body": [
+      70,
+      280,
+      330,
+      390
+    ]
+  },
+  "anchors": {
+    "bubble": [
+      200,
+      140
+    ],
+    "bubbleSide": "top",
+    "sign": [
+      200,
+      300
+    ]
+  },
+  "actions": {
+    "idle": {
+      "fps": 4
+    },
+    "blink": {
+      "fps": 12
+    },
+    "pat_head": {
+      "fps": 6
+    },
+    "poke_body": {
+      "fps": 8
+    },
+    "peek": {
+      "fps": 2
+    }
+  },
+  "sounds": {}
+}

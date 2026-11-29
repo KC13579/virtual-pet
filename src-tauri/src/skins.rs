@@ -1,0 +1,247 @@
+//! 扫描并校验序列帧皮肤包（规则见 SKIN_GUIDE.md）。
+
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const KNOWN_ACTIONS: &[&str] = &[
+    "idle", "blink", "pat_head", "poke_body", "lifted", "eat_meal", "drink", "snack", "remind",
+    "sleep", "peek", "wave_bye", "stretch", "groom", "yawn", "loaf", "tilt", "wake", "angry",
+    "full", "snack_fish", "snack_stick", "snack_cookie", "run", "jump_back", "peek_retreat",
+    "peek_look_left", "peek_look_right", "peek_look_up", "peek_look_down", "talk", "tail",
+    "chase_tail",
+];
+const FRAME_EXT: &[&str] = &["png", "webp", "svg"];
+const MAX_MESSAGES: usize = 20;
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionInfo {
+    pub frames: Vec<String>,
+    pub sheet: Option<String>,
+    pub sheet_frames: u32,
+    pub fps: Option<f64>,
+    #[serde(rename = "loop")]
+    pub looping: Option<bool>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinInfo {
+    pub id: String,
+    pub dir: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub frame_size: [u32; 2],
+    pub display_width: f64,
+    pub mirror: bool,
+    pub hit_areas: Value,
+    pub anchors: Value,
+    pub actions: BTreeMap<String, ActionInfo>,
+    pub preview: Option<String>,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// 扫描若干个根目录，每个含 skin.json 的子文件夹就是一个皮肤
+pub fn scan(roots: &[PathBuf]) -> Vec<SkinInfo> {
+    let mut out = Vec::new();
+    for root in roots {
+        let Ok(rd) = fs::read_dir(root) else { continue };
+        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for d in dirs {
+            if d.join("skin.json").is_file() {
+                out.push(load(&d));
+            }
+        }
+    }
+    out
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// 按文件名里的数字排序（1.png < 2.png < 10.png），没有数字的按字母排
+fn frame_sort_key(p: &Path) -> (u64, String) {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let digits: String = stem.chars().filter(|c| c.is_ascii_digit()).collect();
+    (digits.parse().unwrap_or(u64::MAX), stem)
+}
+
+fn ext_of(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn push_limited(list: &mut Vec<String>, msg: String) {
+    if list.len() < MAX_MESSAGES {
+        list.push(msg);
+    } else if list.len() == MAX_MESSAGES {
+        list.push("……还有更多问题，先修好上面这些吧".into());
+    }
+}
+
+pub fn load(dir: &Path) -> SkinInfo {
+    let dir_str = dir.to_string_lossy().into_owned();
+    let mut s = SkinInfo {
+        id: dir_str.clone(),
+        dir: dir_str,
+        name: file_name(dir),
+        display_width: 200.0,
+        mirror: true,
+        ..Default::default()
+    };
+
+    let text = match fs::read_to_string(dir.join("skin.json")) {
+        Ok(t) => t,
+        Err(e) => {
+            s.errors.push(format!("读不到 skin.json：{e}"));
+            return s;
+        }
+    };
+    let v: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            s.errors.push(format!(
+                "skin.json 格式有误（第 {} 行第 {} 列附近）。常见原因：漏了逗号、多了逗号、用了中文引号。",
+                e.line(),
+                e.column()
+            ));
+            return s;
+        }
+    };
+
+    match v.get("name").and_then(Value::as_str) {
+        Some(n) if !n.trim().is_empty() => s.name = n.to_string(),
+        _ => s.errors.push("skin.json 缺少 \"name\"（皮肤名字）".into()),
+    }
+    s.author = v.get("author").and_then(Value::as_str).map(String::from);
+
+    let fs_ok = v
+        .get("frameSize")
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 2)
+        .and_then(|a| Some([a[0].as_u64()? as u32, a[1].as_u64()? as u32]));
+    match fs_ok {
+        Some(size) if size[0] > 0 && size[1] > 0 => s.frame_size = size,
+        _ => {
+            s.errors.push("skin.json 缺少 \"frameSize\"，或格式不对（应该像 [400, 400]）".into());
+            return s;
+        }
+    }
+    let [fw, fh] = s.frame_size;
+    if fw > 1024 || fh > 1024 {
+        s.warnings.push(format!("帧尺寸 {fw}×{fh} 偏大，建议不超过 512×512，否则会占用较多内存"));
+    }
+
+    s.display_width = v.get("displayWidth").and_then(Value::as_f64).unwrap_or(200.0).clamp(60.0, 600.0);
+    s.mirror = v.get("mirror").and_then(Value::as_bool).unwrap_or(true);
+    s.hit_areas = v.get("hitAreas").cloned().unwrap_or(Value::Null);
+    s.anchors = v.get("anchors").cloned().unwrap_or(Value::Null);
+    let preview = dir.join("preview.png");
+    if preview.is_file() {
+        s.preview = Some(preview.to_string_lossy().into_owned());
+    }
+
+    let cfg = v.get("actions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let actions_dir = dir.join("actions");
+    let Ok(rd) = fs::read_dir(&actions_dir) else {
+        s.errors.push("找不到 actions 文件夹（图片要放在 actions/动作名/ 里）".into());
+        return s;
+    };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+
+    for path in entries {
+        let fname = file_name(&path);
+        if fname.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            let name = fname;
+            let mut frames: Vec<PathBuf> = fs::read_dir(&path)
+                .map(|rd| rd.flatten().map(|e| e.path()).collect())
+                .unwrap_or_default();
+            if frames.iter().any(|p| ext_of(p) == "gif") {
+                s.warnings.push(format!("{name} 里有 GIF 图片，GIF 不被支持（边缘会有锯齿），请改用 PNG"));
+            }
+            frames.retain(|p| p.is_file() && FRAME_EXT.contains(&ext_of(p).as_str()));
+            frames.sort_by_key(|p| frame_sort_key(p));
+            if frames.is_empty() {
+                s.warnings.push(format!("动作 {name} 的文件夹里没有图片（支持 png / webp / svg），已忽略"));
+                continue;
+            }
+            for f in &frames {
+                if ext_of(f) == "svg" {
+                    continue;
+                }
+                match imagesize::size(f) {
+                    Ok(sz) if sz.width as u32 == fw && sz.height as u32 == fh => {}
+                    Ok(sz) => push_limited(
+                        &mut s.errors,
+                        format!("{name}/{} 的尺寸是 {}×{}，和 frameSize（{fw}×{fh}）不一致", file_name(f), sz.width, sz.height),
+                    ),
+                    Err(_) => push_limited(&mut s.errors, format!("{name}/{} 无法读取，可能文件已损坏", file_name(f))),
+                }
+            }
+            let c = cfg.get(&name);
+            s.actions.insert(
+                name,
+                ActionInfo {
+                    frames: frames.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                    fps: c.and_then(|c| c.get("fps")).and_then(Value::as_f64),
+                    looping: c.and_then(|c| c.get("loop")).and_then(Value::as_bool),
+                    ..Default::default()
+                },
+            );
+        } else if path.is_file() && ["png", "webp"].contains(&ext_of(&path).as_str()) {
+            // 横向精灵图：actions/<动作名>.png
+            let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let c = cfg.get(&name);
+            let is_sheet = c.and_then(|c| c.get("sheet")).and_then(Value::as_bool).unwrap_or(false);
+            let n = c.and_then(|c| c.get("frames")).and_then(Value::as_u64).unwrap_or(0) as u32;
+            if !is_sheet || n == 0 {
+                s.warnings.push(format!(
+                    "actions/{fname} 看起来是一张精灵图，但 skin.json 里没有为 {name} 写 \"sheet\": true 和 \"frames\": 帧数"
+                ));
+                continue;
+            }
+            match imagesize::size(&path) {
+                Ok(sz) if sz.width as u32 == fw * n && sz.height as u32 == fh => {}
+                Ok(sz) => push_limited(
+                    &mut s.errors,
+                    format!(
+                        "精灵图 {fname} 的尺寸是 {}×{}，按 {n} 帧、每帧 {fw}×{fh} 计算应该是 {}×{fh}",
+                        sz.width,
+                        sz.height,
+                        fw * n
+                    ),
+                ),
+                Err(_) => push_limited(&mut s.errors, format!("{fname} 无法读取，可能文件已损坏")),
+            }
+            s.actions.insert(
+                name,
+                ActionInfo {
+                    sheet: Some(path.to_string_lossy().into_owned()),
+                    sheet_frames: n,
+                    fps: c.and_then(|c| c.get("fps")).and_then(Value::as_f64),
+                    looping: c.and_then(|c| c.get("loop")).and_then(Value::as_bool),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    if !s.actions.contains_key("idle") {
+        s.errors.insert(0, "找不到必需的动作 idle（需要 actions/idle/ 文件夹，至少放 1 张图）".into());
+    }
+    for name in s.actions.keys() {
+        if !KNOWN_ACTIONS.contains(&name.as_str()) {
+            s.warnings.push(format!("不认识的动作名「{name}」，它不会被用到（检查一下拼写？）"));
+        }
+    }
+    s
+}

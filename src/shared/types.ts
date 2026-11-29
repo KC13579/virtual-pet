@@ -1,0 +1,70 @@
+export interface Settings {
+  name: string;
+  /** 是否已完成首次起名 */
+  named: boolean;
+  scale: number;
+  /** 喝水时提醒用户也喝水 */
+  waterNudge: boolean;
+  mealTimes: string[];
+  /** 'default' 或序列帧皮肤的文件夹路径 */
+  skin: string;
+  /** 提醒时总是同时发送系统通知 */
+  alwaysNotify: boolean;
+  /** 预留：声音开关（第一版不可用） */
+  sound: boolean;
+}
+
+export type ReminderKind = 'once' | 'interval' | 'daily';
+
+export interface Reminder {
+  id: string;
+  title: string;
+  kind: ReminderKind;
+  /** once / interval 用：分钟数 */
+  minutes?: number;
+  /** daily 用："HH:MM" */
+  time?: string;
+  enabled: boolean;
+  /** 下次触发的时间戳（毫秒） */
+  nextAt: number | null;
+}
+
+export interface PetState {
+  /** 窗口位置（物理像素） */
+  pos?: { x: number; y: number };
+  /** 正在屏幕边缘探头 */
+  hidden?: 'left' | 'right' | null;
+  /** 探头前的位置，用来跳回去 */
+  restorePos?: { x: number; y: number };
+  lastDrinkAt?: number;
+  /** 每个饭点最近一次处理的日期，例如 {"08:00": "2026-11-28"} */
+  meals?: Record<string, string>;
+}
+
+export interface HitRect { x: number; y: number; w: number; h: number }
+
+export interface SkinActionInfo {
+  frames: string[];
+  sheet: string | null;
+  sheetFrames: number;
+  fps: number | null;
+  loop: boolean | null;
+}
+
+export interface SkinInfo {
+  id: string;
+  dir: string;
+  name: string;
+  author: string | null;
+  frameSize: [number, number];
+  displayWidth: number;
+  mirror: boolean;
+  hitAreas: { head?: number[]; body?: number[] } | null;
+  anchors: { bubble?: number[]; bubbleSide?: 'top' | 'left' | 'right'; sign?: number[] } | null;
+  actions: Record<string, SkinActionInfo>;
+  preview: string | null;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface AppInfo { debug: boolean; version: string; platform: string; data_dir: string }
