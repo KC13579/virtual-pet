@@ -87,6 +87,8 @@ export async function startPet() {
     () => ({ w: stageW, h: stageH }),
   );
   bubble.onChange = () => syncHits();
+  // 猫咪滑动（探头 / 回来）结束后，重新上报可点击区域，否则点击区域会停在滑动前的位置
+  slot.addEventListener('transitionend', () => syncHits());
 
   // ---------- 布局与点击区域 ----------
   function layout() {
@@ -393,7 +395,7 @@ export async function startPet() {
     down = { x: e.screenX, y: e.screenY };
   });
   hitbox.addEventListener('pointermove', (e) => {
-    if (!down || dragging || mode !== 'normal') return;
+    if (!down || dragging) return;
     if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) {
       down = null;
       beginDrag();
@@ -404,7 +406,17 @@ export async function startPet() {
     down = null;
   });
 
+  /** 探头时被拖出来：直接恢复正常形态，跟着鼠标走 */
+  function leavePeekByDrag() {
+    if (mode !== 'peek') return;
+    peekOut = false;
+    pstate.hidden = null;
+    setMode('normal');
+    bubble.show(pick(LINES.back, settings.name), { duration: 1600 });
+  }
+
   function beginDrag() {
+    leavePeekByDrag();
     dragging = true;
     hideToolbar();
     if (sleeping) setSleeping(false);
@@ -428,6 +440,7 @@ export async function startPet() {
   win.onMoved(() => {
     if (programmaticMove) return;
     if (!dragging) {
+      leavePeekByDrag();
       dragging = true;
       hideToolbar();
       lifted ??= ctl.request({ action: 'lifted', priority: PRIORITY.drag, hold: true });
