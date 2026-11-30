@@ -363,7 +363,8 @@ pub fn bundled_defaults(resources: &Path) -> Option<Value> {
         .find(|s| s.preference_key == key && s.errors.is_empty())?;
     Some(serde_json::json!({
         "name": config.get("name").and_then(Value::as_str).unwrap_or(&skin.name),
-        "skin": skin.id
+        "skin": skin.id,
+        "skinKey": key
     }))
 }
 
@@ -769,6 +770,7 @@ mod tests {
         let result = super::bundled_defaults(&resources).unwrap();
         assert_eq!(result["name"], "胖胖");
         assert_eq!(result["skin"], installed.to_string_lossy().as_ref());
+        assert_eq!(result["skinKey"], "packaged_cat");
         std::fs::write(&defaults, r#"{"name":"胖胖","preferenceKey":"missing"}"#).unwrap();
         assert!(super::bundled_defaults(&resources).is_none());
         std::fs::remove_dir_all(resources).unwrap();

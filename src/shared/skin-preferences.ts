@@ -18,6 +18,23 @@ export function preferenceKey(skin: SkinInfo) {
   return skin.preferenceKey || skin.id;
 }
 
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase();
+
+/**
+ * 找到设置里选中的皮肤。先按文件夹路径；路径失效（换了安装位置、改由用户文件夹提供等）或那份有错误时，
+ * 按皮肤标识找；没有标识时（旧版本留下的设置、没写 preferenceKey 的皮肤）按文件夹名找，重名则不猜。
+ */
+export function resolveSkin(settings: Pick<Settings, 'skin' | 'skinKey'>, skins: SkinInfo[]): SkinInfo | null {
+  const { skin: id, skinKey } = settings;
+  if (!id || id === 'default') return null;
+  const usable = skins.filter((s) => !s.errors.length);
+  const exact = usable.find((s) => s.id === id);
+  if (exact) return exact;
+  if (skinKey && skinKey !== id) return usable.find((s) => preferenceKey(s) === skinKey) ?? null;
+  const sameName = usable.filter((s) => folderName(s.id) === folderName(id));
+  return sameName.length === 1 ? sameName[0] : null;
+}
+
 export function skinPreferences(settings: Settings, skin: SkinInfo): SkinPreferences {
   const saved = settings.skinPreferences?.[preferenceKey(skin)];
   return {

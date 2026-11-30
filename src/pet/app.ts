@@ -22,7 +22,7 @@ import { checkRoutine } from '../services/routine';
 import { api, on } from '../shared/ipc';
 import { LINES, pick } from '../shared/lines';
 import { loadPetState, loadSettings, savePetState, saveSettings } from '../shared/store';
-import { resolveIdleBehavior, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
+import { preferenceKey, resolveIdleBehavior, resolveSkin, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
 import type { InputKind, PetState, Settings, SkinExtra } from '../shared/types';
 import { Bubble } from '../ui/bubble';
 import { ICONS } from '../ui/icons';
@@ -939,6 +939,17 @@ export async function startPet() {
     setTimeout(() => { if (!dnd) programmaticMove = false; }, 300);
   }
 
+  /** 旧版本的设置只有路径：路径还有效时补上皮肤标识，以后换位置也能找回 */
+  async function rememberSkinKey() {
+    const info = skinInfo();
+    if (!info) return;
+    const fresh = await loadSettings();
+    const key = preferenceKey(info);
+    if (fresh.skin !== info.id || fresh.skinKey === key) return;
+    settings = { ...fresh, skinKey: key };
+    await saveSettings(settings);
+  }
+
   // ---------- 设置变化 / 托盘 ----------
   async function swapSkin() {
     for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
@@ -1019,6 +1030,7 @@ export async function startPet() {
   await refreshArea();
   await win.show();
   updateTooltip();
+  await rememberSkinKey();
   idle.start();
   applyInputWatch();
   syncHits();
@@ -1030,8 +1042,8 @@ async function createRenderer(settings: Settings): Promise<PetRenderer> {
   const skin = settings.skin;
   if (skin && skin !== 'default') {
     try {
-      const info = (await api.listSkins()).find((s) => s.id === skin);
-      if (info && !info.errors.length) {
+      const info = resolveSkin(settings, await api.listSkins());
+      if (info) {
         const r = new SpriteRenderer(info, skinPreferences(settings, info).form) as SpriteRenderer & { skinMirror?: boolean };
         r.skinMirror = info.mirror;
         return r;

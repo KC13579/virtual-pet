@@ -8,6 +8,8 @@ export interface Settings {
   mealTimes: string[];
   /** 'default' 或序列帧皮肤的文件夹路径 */
   skin: string;
+  /** 当前皮肤的 preferenceKey；文件夹位置变了时，用它找回同一个皮肤 */
+  skinKey?: string;
   /** 提醒时总是同时发送系统通知 */
   alwaysNotify: boolean;
   /** 预留：声音开关（第一版不可用） */

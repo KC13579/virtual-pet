@@ -14,7 +14,7 @@ import {
   uid,
 } from '../shared/store';
 import type { Reminder, ReminderKind, SkinInfo } from '../shared/types';
-import { resolveSkinExtra, skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
+import { preferenceKey, resolveSkin, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
 import './panel.css';
 
 const PRESETS: { title: string; kind: ReminderKind; minutes: number }[] = [
@@ -210,7 +210,8 @@ export async function startPanel(initial: string) {
       api.listSkins().catch(() => [] as SkinInfo[]),
     ]);
     const scales = [0.75, 1, 1.25, 1.5];
-    const selected = skins.find((s) => s.id === settings.skin);
+    const selected = resolveSkin(settings, skins);
+    const selectedId = selected?.id ?? settings.skin;
     const prefs = selected ? skinPreferences(settings, selected) : null;
     main.innerHTML = `
       <section class="card">
@@ -262,7 +263,7 @@ export async function startPanel(initial: string) {
         <label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}/><i></i></label></div>`;
     }
     function skinCard(s: { id: string; name: string; ok: boolean; info?: SkinInfo }) {
-      const on = settings.skin === s.id;
+      const on = selectedId === s.id;
       const msgs = s.info
         ? [
             ...s.info.errors.map((e) => `<li class="err">${esc(e)}</li>`),
@@ -289,7 +290,7 @@ export async function startPanel(initial: string) {
     if (selected) {
       const savePreference = async (patch: Parameters<typeof withSkinPreferences>[2]) => {
         const fresh = await loadSettings();
-        if (fresh.skin !== selected.id) return;
+        if (resolveSkin(fresh, skins)?.id !== selected.id) return;
         settings = withSkinPreferences(fresh, selected, patch);
         await saveSettings(settings);
         await render();
@@ -335,6 +336,8 @@ export async function startPanel(initial: string) {
       el.addEventListener('click', () => {
         if (el.classList.contains('bad')) return;
         settings.skin = el.dataset.id!;
+        const picked = skins.find((s) => s.id === settings.skin);
+        settings.skinKey = picked && preferenceKey(picked);
         save();
       }),
     );

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveIdleBehavior, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../src/shared/skin-preferences';
+import { resolveIdleBehavior, resolveSkin, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../src/shared/skin-preferences';
 import { pick } from '../src/shared/lines';
 import { Controller } from '../src/pet/controller';
 import { IdleScheduler } from '../src/pet/idle';
@@ -187,6 +187,26 @@ test('随机互动实时读取称呼分支，哥哥不会触发姐姐专属的�
   t.mock.timers.tick(40000);
   assert.deepEqual(started, ['wave_hi', 'high_five']);
   idle.stop();
+});
+
+test('皮肤换位置后按标识或文件夹名找回，不会误选别的皮肤', () => {
+  const at = (id: string, preferenceKey: string, errors: string[] = []) => ({ ...skin, id, preferenceKey, errors }) as SkinInfo;
+  const old = 'C:\\App\\skins\\cat', moved = at('C:\\Users\\me\\skins\\cat', 'cat'), dog = at('C:\\App\\skins\\dog', 'dog');
+  const find = (s: { skin: string; skinKey?: string }, list: SkinInfo[]) => resolveSkin(s, list)?.id;
+  // 路径有效时只看路径，哪怕记下的标识已经过时
+  assert.equal(find({ skin: dog.id, skinKey: 'cat' }, [moved, dog]), dog.id);
+  // 路径失效：按标识；改了文件夹名也能找到
+  assert.equal(find({ skin: old, skinKey: 'cat' }, [dog, moved]), moved.id);
+  assert.equal(find({ skin: old, skinKey: 'cat' }, [dog, at('/new/kitty', 'cat')]), '/new/kitty');
+  // 有标识但皮肤已删除：不因为文件夹同名而换成别的皮肤
+  assert.equal(find({ skin: old, skinKey: 'cat' }, [at('/x/cat', 'other')]), undefined);
+  // 旧设置没有标识 / 皮肤没写 preferenceKey：按文件夹名，正反斜杠都行，重名不猜
+  assert.equal(find({ skin: old }, [dog, moved]), moved.id);
+  assert.equal(find({ skin: old, skinKey: old }, [dog, at('/x/Cat', '/x/Cat')]), '/x/Cat');
+  assert.equal(find({ skin: old }, [moved, at('/x/cat', 'cat2')]), undefined);
+  // 选中的那份损坏时，用同一皮肤的完好副本；默认形象不受影响
+  assert.equal(find({ skin: old, skinKey: 'cat' }, [at(old, old, ['坏了']), moved]), moved.id);
+  assert.equal(find({ skin: 'default', skinKey: 'cat' }, [moved]), undefined);
 });
 
 test('换肤时单次动作的结束时间按新资源计算，提醒仍保持直到确认', (t) => {
