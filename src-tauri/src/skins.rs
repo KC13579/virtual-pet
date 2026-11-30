@@ -83,6 +83,15 @@ pub struct IdleBehavior {
     pub bubble: Vec<String>,
     pub weight: f64,
     pub cooldown_ms: u32,
+    pub address_variants: BTreeMap<String, AddressVariant>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct AddressVariant {
+    pub action: String,
+    pub bubble: Option<Vec<String>>,
+    pub label: Option<String>,
+    pub icon: Option<String>,
 }
 
 fn lines(v: Option<&Value>) -> Vec<String> {
@@ -91,6 +100,44 @@ fn lines(v: Option<&Value>) -> Vec<String> {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
         _ => vec![],
     }
+}
+
+/// 称呼分支只引用已加载的动作；错误分支单独忽略，基础互动仍可使用。
+fn parse_address_variants(item: &Value, dir: &Path, s: &mut SkinInfo) -> BTreeMap<String, AddressVariant> {
+    let mut out = BTreeMap::new();
+    let Some(value) = item.get("addressVariants") else { return out; };
+    let Some(map) = value.as_object() else {
+        s.warnings.push("addressVariants 应该是按哥哥 / 姐姐区分的对象，已忽略".into());
+        return out;
+    };
+    for (address, v) in map {
+        if !["哥哥", "姐姐"].contains(&address.as_str()) {
+            s.warnings.push(format!("不支持的称呼分支「{address}」，已忽略"));
+            continue;
+        }
+        let action = v.get("action").and_then(Value::as_str).unwrap_or("");
+        if !s.actions.contains_key(action) {
+            s.warnings.push(format!("称呼「{address}」的动作「{action}」不存在，已忽略这个分支"));
+            continue;
+        }
+        let icon = v.get("icon").and_then(Value::as_str).and_then(|rel| {
+            let p = dir.join(rel);
+            if p.is_file() && FRAME_EXT.contains(&ext_of(&p).as_str()) {
+                Some(p.to_string_lossy().into_owned())
+            } else {
+                s.warnings.push(format!("称呼「{address}」的图标 {rel} 找不到或格式不支持，沿用基础图标"));
+                None
+            }
+        });
+        out.insert(address.clone(), AddressVariant {
+            action: action.to_string(),
+            bubble: v.get("bubble").filter(|b| !b.is_null()).map(|b| lines(Some(b))),
+            label: v.get("label").and_then(Value::as_str).map(str::trim)
+                .filter(|label| !label.is_empty()).map(String::from),
+            icon,
+        });
+    }
+    out
 }
 
 fn parse_forms(v: &Value, dir: &Path, s: &mut SkinInfo) -> Vec<SkinForm> {
@@ -130,7 +177,7 @@ fn parse_forms(v: &Value, dir: &Path, s: &mut SkinInfo) -> Vec<SkinForm> {
     out
 }
 
-fn parse_idle_behaviors(v: &Value, s: &mut SkinInfo) -> Vec<IdleBehavior> {
+fn parse_idle_behaviors(v: &Value, dir: &Path, s: &mut SkinInfo) -> Vec<IdleBehavior> {
     let Some(list) = v.get("idleBehaviors") else { return vec![] };
     let Some(list) = list.as_array() else {
         s.warnings.push("idleBehaviors 应该是一个列表，已忽略".into());
@@ -153,6 +200,7 @@ fn parse_idle_behaviors(v: &Value, s: &mut SkinInfo) -> Vec<IdleBehavior> {
             bubble: lines(item.get("bubble")),
             weight: weight.min(100.0),
             cooldown_ms: item.get("cooldown").and_then(Value::as_u64).unwrap_or(60_000).clamp(8000, 3_600_000) as u32,
+            address_variants: parse_address_variants(item, dir, s),
         });
     }
     out
@@ -238,6 +286,7 @@ pub struct SkinExtra {
     pub action: String,
     /// 随机说的一句话（可以为空）
     pub bubble: Vec<String>,
+    pub address_variants: BTreeMap<String, AddressVariant>,
 }
 
 pub const MAX_INTERACTIONS: usize = 6;
@@ -299,7 +348,8 @@ fn parse_extras(v: &Value, key: &str, kind: &str, max: usize, dir: &Path, s: &mu
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
             _ => vec![],
         };
-        out.push(SkinExtra { id, label, icon, action, bubble });
+        let address_variants = parse_address_variants(item, dir, s);
+        out.push(SkinExtra { id, label, icon, action, bubble, address_variants });
     }
     out
 }
@@ -532,9 +582,12 @@ pub fn load(dir: &Path) -> SkinInfo {
         _ => "姐姐",
     }.to_string();
     s.forms = parse_forms(&v, dir, &mut s);
-    s.idle_behaviors = parse_idle_behaviors(&v, &mut s);
+    s.idle_behaviors = parse_idle_behaviors(&v, dir, &mut s);
 
     let mut used: Vec<String> = s.interactions.iter().chain(s.snacks.iter()).map(|e| e.action.clone()).collect();
+    for extra in s.interactions.iter().chain(s.snacks.iter()) {
+        used.extend(extra.address_variants.values().map(|v| v.action.clone()));
+    }
     for r in [&s.input_reactions.keyboard, &s.input_reactions.mouse].into_iter().flatten() {
         used.extend(r.action.clone());
     }
@@ -545,6 +598,9 @@ pub fn load(dir: &Path) -> SkinInfo {
         }
     }
     used.extend(s.idle_behaviors.iter().map(|b| b.action.clone()));
+    for behavior in &s.idle_behaviors {
+        used.extend(behavior.address_variants.values().map(|v| v.action.clone()));
+    }
     for name in s.actions.keys() {
         if !KNOWN_ACTIONS.contains(&name.as_str()) && !is_idle_variant(name) && !used.contains(name) {
             s.warnings.push(format!(
@@ -586,8 +642,10 @@ mod tests {
     }
 
     fn fixture(config: serde_json::Value) -> std::path::PathBuf {
+        // 用计数器区分：并行测试可能在同一微秒启动，时间戳会撞名
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("pet-skin-{}-{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         for name in ["idle", "blink", "keyboard_idle", "keyboard_blink", "typing", "mousing", "beg_snack"] {
             std::fs::create_dir_all(dir.join("actions").join(name)).unwrap();
             std::fs::write(dir.join("actions").join(name).join("001.svg"),
@@ -666,6 +724,37 @@ mod tests {
         assert_eq!(s.snacks.len(),3);
         assert_eq!(s.idle_behaviors.len(),6);
         assert!(s.input_reactions.keyboard.is_none());
+    }
+
+    #[test]
+    fn address_variants_validate_and_register_actions() {
+        let dir = fixture(serde_json::json!({
+            "ownerAddress":true,
+            "interactions":[{"id":"greet","label":"打招呼","action":"idle",
+                "bubble":["基础台词"],"addressVariants":{
+                    "姐姐":{"action":"typing","label":"和姐姐挥手","bubble":["姐姐好呀～"]},
+                    "哥哥":{"action":"mousing","label":"和哥哥击掌","bubble":[]}
+                }}],
+            "idleBehaviors":[{"action":"idle","cooldown":180000,"addressVariants":{
+                "哥哥":{"action":"beg_snack"},"姐姐":{"action":"missing"},"其他":{"action":"idle"}
+            }}]
+        }));
+        let s=load(&dir);
+        assert!(s.errors.is_empty(), "{:?}",s.errors);
+        let variants=&s.interactions[0].address_variants;
+        assert_eq!(variants.len(),2);
+        assert_eq!(variants["哥哥"].action,"mousing");
+        assert_eq!(variants["哥哥"].bubble,Some(vec![]));
+        assert_eq!(variants["姐姐"].label.as_deref(),Some("和姐姐挥手"));
+        assert_eq!(s.idle_behaviors[0].address_variants.len(),1);
+        assert!(s.idle_behaviors[0].address_variants["哥哥"].bubble.is_none());
+        assert_eq!(s.idle_behaviors[0].cooldown_ms,180000);
+        assert!(!s.warnings.iter().any(|w| w.contains("不认识的动作名「beg_snack」")));
+        assert!(s.warnings.iter().any(|w|w.contains("missing")));
+        assert!(s.warnings.iter().any(|w|w.contains("其他")));
+        let serialized=serde_json::to_value(&s).unwrap();
+        assert_eq!(serialized["interactions"][0]["addressVariants"]["哥哥"]["action"],"mousing");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -16,6 +16,31 @@ html, body {
   overflow: hidden;
   transition: opacity .45s ease, transform .45s ease;
 }
+/* 免打扰：整个舞台不渲染，任何皮肤的动画都会停下 */
+#stage.dnd { display: none; }
+/* 只有托盘图标被刘海挡住时才出现的小圆点 */
+.dnd-dot {
+  display: none;
+  position: fixed;
+  inset: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+.dnd-dot.show { display: grid; place-items: center; }
+.dnd-dot::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #F7A86B;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .8);
+  opacity: .35;
+  transition: opacity .15s, transform .15s;
+}
+.dnd-dot:hover::after { opacity: 1; transform: scale(1.5); }
 #stage.leaving { opacity: 0; transform: scale(.6) translateY(40px) !important; }
 
 .pet-slot { position: absolute; transition: left .45s cubic-bezier(.34, 1.4, .64, 1); }
@@ -71,7 +96,7 @@ html, body {
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px; /* 最多 8 个按钮，要放得进最小的舞台高度 330 */
   padding: 6px;
   border-radius: 24px;
   background: rgba(255, 249, 241, .92);

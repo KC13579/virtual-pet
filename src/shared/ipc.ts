@@ -18,6 +18,9 @@ export const api = {
   appInfo: () => invoke<AppInfo>('app_info'),
   log: (msg: string) => invoke<void>('debug_log', { msg }).catch(() => {}),
   setInputWatch: (enabled: boolean) => invoke<void>('set_input_watch', { enabled }),
+  setDnd: (enabled: boolean) => invoke<void>('set_dnd', { enabled }),
+  trayIconHidden: () => invoke<boolean>('tray_icon_hidden'),
+  setClickThrough: (enabled: boolean) => invoke<void>('set_click_through', { enabled }),
   setTrayTooltip: (text: string) => invoke<void>('set_tray_tooltip', { text }),
 };
 

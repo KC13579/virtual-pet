@@ -4,12 +4,14 @@
 mod idle;
 mod input;
 mod skins;
+mod tray_visibility;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -42,6 +44,12 @@ struct AppState {
     data_file: PathBuf,
     data_root: PathBuf,
 }
+
+/// 免打扰：桌宠完全隐藏。只保存在内存里，重新启动程序后一定能看到桌宠。
+static DND: AtomicBool = AtomicBool::new(false);
+
+/// 托盘菜单里的「免打扰」一项，开关时要改文字
+struct DndMenuItem(MenuItem<tauri::Wry>);
 
 #[derive(Serialize, Clone)]
 struct CursorPayload {
@@ -226,6 +234,46 @@ fn debug_log(msg: String) {
     }
 }
 
+/// 免打扰开关的系统部分：托盘图标和菜单文字。隐藏窗口由前端在告别动画之后完成。
+#[tauri::command]
+fn set_dnd(app: AppHandle, enabled: bool) {
+    DND.store(enabled, Ordering::Relaxed);
+    let _ = app.state::<DndMenuItem>().0.set_text(if enabled { DND_MENU_ON } else { DND_MENU_OFF });
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let icon = if enabled { dnd_icon() } else { app.default_window_icon().cloned() };
+        let _ = tray.set_icon(icon);
+    }
+}
+
+/// 托盘图标是不是被挡住、点不到（Mac 刘海）
+#[tauri::command]
+fn tray_icon_hidden(app: AppHandle) -> bool {
+    tray_visibility::hidden(&app)
+}
+
+/// 小圆点状态下整个窗口都能点
+#[tauri::command]
+fn set_click_through(app: AppHandle, enabled: bool) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_ignore_cursor_events(enabled);
+    }
+}
+
+const DND_MENU_OFF: &str = "开启免打扰";
+const DND_MENU_ON: &str = "✓ 结束免打扰";
+
+fn dnd_icon() -> Option<tauri::image::Image<'static>> {
+    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-dnd.png")).ok()
+}
+
+/// 结束免打扰：先在这里把窗口显示出来（系统可能会让隐藏的网页休眠），再通知前端恢复
+fn end_dnd(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+    }
+    let _ = app.emit_to("main", "tray", "dnd-off");
+}
+
 #[tauri::command]
 fn set_tray_tooltip(app: AppHandle, text: String) {
     if let Some(tray) = app.tray_by_id("main-tray") {
@@ -243,6 +291,12 @@ fn spawn_cursor_thread(app: AppHandle) {
         let mut last_inside = false;
         let mut last_xy = (f64::NAN, f64::NAN);
         loop {
+            // 免打扰时没有任何东西可以点，不读取鼠标位置
+            if DND.load(Ordering::Relaxed) {
+                last_hit = None; // 结束后重新设置点击穿透
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            }
             let mut delay = 150;
             if let Some(win) = app.get_webview_window("main") {
                 if let (Ok(cur), Ok(pos), Ok(size), Ok(scale), Ok(true)) = (
@@ -296,26 +350,26 @@ fn spawn_tick_thread(app: AppHandle) {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let toggle = MenuItem::with_id(app, "toggle", "显示 / 隐藏桌宠", true, None::<&str>)?;
+    let dnd = MenuItem::with_id(app, "dnd", DND_MENU_OFF, true, None::<&str>)?;
     let center = MenuItem::with_id(app, "center", "回到屏幕中央", true, None::<&str>)?;
     let reminders = MenuItem::with_id(app, "reminders", "计时提醒…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &center, &reminders, &settings, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&dnd, &center, &reminders, &settings, &sep, &quit])?;
+
+    app.manage(DndMenuItem(dnd));
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .tooltip("呆呆")
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "toggle" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    if w.is_visible().unwrap_or(false) {
-                        let _ = w.hide();
-                    } else {
-                        let _ = w.show();
-                    }
+            "dnd" => {
+                if DND.load(Ordering::Relaxed) {
+                    end_dnd(app);
+                } else {
+                    let _ = app.emit_to("main", "tray", "dnd-on");
                 }
             }
             "reminders" => {
@@ -353,8 +407,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // 重复启动时，不开第二只猫，而是把现有的显示出来
-            if let Some(w) = app.get_webview_window("main") {
+            // 重复启动时，不开第二只猫，而是把现有的显示出来（同时结束免打扰）
+            if DND.load(Ordering::Relaxed) {
+                end_dnd(app);
+            } else if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
             }
         }))
@@ -406,6 +462,9 @@ pub fn run() {
             set_autostart,
             app_info,
             set_tray_tooltip,
+            set_dnd,
+            tray_icon_hidden,
+            set_click_through,
             debug_log,
             set_input_watch
         ])

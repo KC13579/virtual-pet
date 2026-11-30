@@ -274,11 +274,15 @@ export class SpriteRenderer implements PetRenderer {
 
   fx() {}
 
-  destroy() {
+  pause() {
     clearInterval(this.timer);
     clearTimeout(this.blinkTimer);
     this.generation++;
     this.cache.clear();
+  }
+
+  destroy() {
+    this.pause();
     this.el.remove();
   }
 }

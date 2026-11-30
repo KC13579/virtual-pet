@@ -21,6 +21,8 @@ export class Controller {
   private timer = 0;
   /** 当前没有动作时播放的基础动作（idle / sleep / peek） */
   private baseAction: ActionName = 'idle';
+  /** 免打扰：不播放任何动作，新的请求直接丢弃 */
+  private suspended = false;
 
   constructor(private renderer: PetRenderer) {
     renderer.play('idle');
@@ -29,7 +31,8 @@ export class Controller {
   setRenderer(r: PetRenderer) {
     clearTimeout(this.timer);
     this.renderer = r;
-    if (this.current) {
+    if (this.suspended) r.pause?.();
+    else if (this.current) {
       const req = this.current;
       const dur = this.renderer.play(req.action);
       if (!req.hold) this.timer = window.setTimeout(() => this.finish(req), dur ?? 3000);
@@ -46,7 +49,7 @@ export class Controller {
   setBase(a: ActionName) {
     if (this.baseAction === a) return;
     this.baseAction = a;
-    if (!this.current) this.renderer.play(a);
+    if (!this.current && !this.suspended) this.renderer.play(a);
   }
   get base() {
     return this.baseAction;
@@ -54,6 +57,10 @@ export class Controller {
 
   request(req: ActionRequest): ActionHandle {
     const cur = this.current;
+    if (this.suspended) {
+      queueMicrotask(() => req.onEnd?.());
+      return { release() {} };
+    }
     if (!cur || req.priority > cur.priority) {
       if (cur) this.interrupt(cur);
       this.start(req);
@@ -109,6 +116,24 @@ export class Controller {
     const next = this.queue.shift();
     if (next) this.start(next);
     else this.renderer.play(this.baseAction);
+  }
+
+  /** 停下一切动作（免打扰）。正在播放和排队的动作都会收到 onEnd，不会留下悬空状态 */
+  suspend() {
+    if (this.suspended) return;
+    this.suspended = true;
+    clearTimeout(this.timer);
+    const ended = [...(this.current ? [this.current] : []), ...this.queue];
+    this.current = null;
+    this.queue = [];
+    for (const req of ended) req.onEnd?.();
+    this.renderer.pause?.();
+  }
+
+  resume() {
+    if (!this.suspended) return;
+    this.suspended = false;
+    this.renderer.play(this.baseAction);
   }
 
   /** 取消所有动作（切换皮肤、退出时用） */

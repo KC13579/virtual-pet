@@ -30,5 +30,7 @@ export interface PetRenderer {
   fx(kind: 'hearts' | 'sparkle'): void;
   /** 用户敲键盘 / 点鼠标时点亮叠加图（只有声明了 inputReactions 的皮肤会用到） */
   setInputLit?(kind: 'keyboard' | 'mouse', lit: boolean): void;
+  /** 免打扰时停下所有定时器并释放图片；之后用 play() 恢复 */
+  pause?(): void;
   destroy(): void;
 }

@@ -1,4 +1,17 @@
-import type { Settings, SkinInfo, SkinPreferences } from './types';
+import type { Settings, SkinExtra, SkinIdleBehavior, SkinInfo, SkinPreferences } from './types';
+
+/** 每次展示或触发时解析，避免称呼更改后继续使用另一分支的动作/台词。 */
+export function resolveSkinExtra(extra: SkinExtra, address: string): SkinExtra {
+  const variant = extra.addressVariants?.[address as SkinPreferences['address']];
+  if (!variant) return extra;
+  return { ...extra, action: variant.action, bubble: variant.bubble ?? extra.bubble,
+    label: variant.label ?? extra.label, icon: variant.icon ?? extra.icon };
+}
+
+export function resolveIdleBehavior(behavior: SkinIdleBehavior, address: string): SkinIdleBehavior {
+  const variant = behavior.addressVariants?.[address as SkinPreferences['address']];
+  return variant ? { ...behavior, action: variant.action, bubble: variant.bubble ?? behavior.bubble } : behavior;
+}
 
 /** 用稳定的皮肤标识保存偏好，皮肤文件夹移动后也能沿用。旧皮肤按路径区分。 */
 export function preferenceKey(skin: SkinInfo) {
