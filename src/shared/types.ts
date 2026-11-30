@@ -60,6 +60,16 @@ export interface SkinActionInfo {
   weight: number | null;
 }
 
+/** 同一入口按称呼选择的动作、台词和外观 */
+export interface SkinAddressVariant {
+  action: string;
+  /** null 表示沿用基础配置；空数组表示不说话 */
+  bubble: string[] | null;
+  label: string | null;
+  icon: string | null;
+}
+export type SkinAddressVariants = Partial<Record<SkinPreferences['address'], SkinAddressVariant>>;
+
 /** 皮肤专属的互动 / 零食按钮 */
 export interface SkinExtra {
   id: string;
@@ -68,6 +78,7 @@ export interface SkinExtra {
   icon: string | null;
   action: string;
   bubble: string[];
+  addressVariants?: SkinAddressVariants;
 }
 
 /** 用户敲键盘 / 点鼠标时，皮肤的反应 */
@@ -99,6 +110,7 @@ export interface SkinIdleBehavior {
   bubble: string[];
   weight: number;
   cooldownMs: number;
+  addressVariants?: SkinAddressVariants;
 }
 
 export interface SkinInfo {

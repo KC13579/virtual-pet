@@ -444,6 +444,43 @@ actions/
 - 可选 `hitAreas.peek` 使用与 head / body 一样的四坐标格式，
   让边缘探头的点击区只覆盖露出的角色。
 
+### 7.5 按哥哥／姐姐选择不同动作
+
+`interactions`、`snacks` 和 `idleBehaviors` 都可以带 `addressVariants`。
+例如让同一个「打招呼」入口对姐姐挥手、对哥哥击掌：
+
+```json
+{
+  "id": "greet",
+  "label": "打招呼",
+  "action": "wave_hi",
+  "bubble": ["{address}，你好呀～"],
+  "addressVariants": {
+    "姐姐": {
+      "action": "wave_hi",
+      "label": "和姐姐挥手",
+      "icon": "icons/wave_hi.png",
+      "bubble": ["姐姐好呀～"]
+    },
+    "哥哥": {
+      "action": "high_five",
+      "label": "和哥哥击掌",
+      "icon": "icons/high_five.png",
+      "bubble": ["哥哥，击个掌！"]
+    }
+  }
+}
+```
+
+- 皮肤仍需设置 `ownerAddress: true`；称呼在陪伴设置中保存，互不影响其他皮肤。
+- 基础 `action` 必须存在；每个分支也必须有 `action`，且对应图片已经准备好。
+  无效分支会提示警告并被忽略，基础动作仍可用。
+- 分支的 `bubble`、`label`、`icon` 可省略，省略时沿用基础配置；`bubble: []` 表示不说话。
+- 同一个入口根据当前称呼实时选择分支。切换称呼后，下一次互动立即生效，菜单名称和图标随之更新。
+- 随机动作使用同样的 `addressVariants`，但只读取动作和气泡，权重和冷却沿用基础条目。
+  冷却按实际播放的动作计算，不会因为切换称呼清空。
+- 这两个分支合计只占一个互动或随机动作名额。未声明分支的旧皮肤保持原有行为。
+
 ## 8. 用 AI 绘图工具制作的建议
 
 1. **先定角色**：先生成一张满意的正面立绘，之后所有动作都基于这张图，保持角色一致。

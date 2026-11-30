@@ -14,7 +14,7 @@ import {
   uid,
 } from '../shared/store';
 import type { Reminder, ReminderKind, SkinInfo } from '../shared/types';
-import { skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
+import { resolveSkinExtra, skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
 import './panel.css';
 
 const PRESETS: { title: string; kind: ReminderKind; minutes: number }[] = [
@@ -225,7 +225,7 @@ export async function startPanel(initial: string) {
         <h2>${esc(selected.name)} · 陪伴设置</h2>
         ${selected.ownerAddress ? `<div class="field"><span>希望它怎么称呼你</span>
           <div class="seg" id="s-address">${(['哥哥', '姐姐'] as const).map((a) => `<button data-address="${a}" class="${prefs.address === a ? 'on' : ''}" aria-pressed="${prefs.address === a}">${a}</button>`).join('')}</div>
-        </div><p class="hint">${prefs.address}，要吃零食！</p>` : ''}
+        </div><p class="hint">称呼会保存在这只桌宠的设置中；有专属称呼互动时，动作和台词也会一起切换。</p>` : ''}
         ${selected.forms.length ? `<div class="field"><span>陪伴形态</span>
           <div class="seg" id="s-form">${selected.forms.map((f) => `<button data-form="${esc(f.id)}" class="${prefs.form === f.id ? 'on' : ''}" aria-pressed="${prefs.form === f.id}">${esc(f.label)}</button>`).join('')}</div>
         </div><p class="hint">也可以把鼠标放在桌宠身上，用侧边功能栏切换形态。</p>` : ''}
@@ -279,8 +279,9 @@ export async function startPanel(initial: string) {
     function extrasLine(info?: SkinInfo) {
       if (!info) return '';
       const parts: string[] = [];
-      if (info.interactions.length) parts.push(`专属互动：${info.interactions.map((x) => esc(x.label)).join('、')}`);
-      if (info.snacks.length) parts.push(`额外零食：${info.snacks.map((x) => esc(x.label)).join('、')}`);
+      const address = skinPreferences(settings, info).address;
+      if (info.interactions.length) parts.push(`专属互动：${info.interactions.map((x) => esc(resolveSkinExtra(x, address).label)).join('、')}`);
+      if (info.snacks.length) parts.push(`额外零食：${info.snacks.map((x) => esc(resolveSkinExtra(x, address).label)).join('、')}`);
       return parts.length ? `<div class="skin-extras">${parts.join(' · ')}</div>` : '';
     }
 

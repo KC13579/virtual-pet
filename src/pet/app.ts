@@ -22,7 +22,7 @@ import { checkRoutine } from '../services/routine';
 import { api, on } from '../shared/ipc';
 import { LINES, pick } from '../shared/lines';
 import { loadPetState, loadSettings, savePetState, saveSettings } from '../shared/store';
-import { skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
+import { resolveIdleBehavior, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../shared/skin-preferences';
 import type { InputKind, PetState, Settings, SkinExtra } from '../shared/types';
 import { Bubble } from '../ui/bubble';
 import { ICONS } from '../ui/icons';
@@ -66,7 +66,8 @@ export async function startPet() {
   let renderer: PetRenderer = await createRenderer(settings);
   breathe.appendChild(renderer.el);
   const ctl = new Controller(renderer);
-  const idle = new IdleScheduler(ctl, () => renderer, () => skinInfo()?.idleBehaviors ?? [], (b) => {
+  const idle = new IdleScheduler(ctl, () => renderer,
+    () => (skinInfo()?.idleBehaviors ?? []).map((b) => resolveIdleBehavior(b, address())), (b) => {
     if (b.bubble.length) bubble.show(line(b.bubble), { duration: 3500 });
   });
   function skinInfo() { return renderer instanceof SpriteRenderer ? renderer.skin : null; }
@@ -351,12 +352,18 @@ export async function startPet() {
       { id: 'stick', label: '猫条', icon: ICONS.stick, onClick: () => feed('snack_stick', LINES.snack_stick) },
       { id: 'cookie', label: '小饼干', icon: ICONS.cookie, onClick: () => feed('snack_cookie', LINES.snack_cookie) },
     ];
-    const custom: ToolbarItem[] = ex.snacks.map((sn) => ({
-      id: `skin-snack-${sn.id}`,
-      label: sn.label,
-      icon: extraIcon(sn.icon, ICONS.snack),
-      onClick: () => feed(sn.action, sn.bubble),
-    }));
+    const custom: ToolbarItem[] = ex.snacks.map((base) => {
+      const sn = resolveSkinExtra(base, address());
+      return {
+        id: `skin-snack-${sn.id}`,
+        label: sn.label,
+        icon: extraIcon(sn.icon, ICONS.snack),
+        onClick: () => {
+          const current = resolveSkinExtra(base, address());
+          feed(current.action, current.bubble);
+        },
+      };
+    });
     // 皮肤要求隐藏内置零食时，只有在它自己提供了零食的情况下才隐藏
     const base = ex.hideDefaultSnacks && custom.length ? [] : builtIn;
     return [...base, ...custom, backItem()];
@@ -364,12 +371,15 @@ export async function startPet() {
 
   function interactionItems(): ToolbarItem[] {
     return [
-      ...skinExtras().interactions.map((it) => ({
-        id: `skin-play-${it.id}`,
-        label: it.label,
-        icon: extraIcon(it.icon, ICONS.play),
-        onClick: () => playInteraction(it),
-      })),
+      ...skinExtras().interactions.map((base) => {
+        const it = resolveSkinExtra(base, address());
+        return {
+          id: `skin-play-${it.id}`,
+          label: it.label,
+          icon: extraIcon(it.icon, ICONS.play),
+          onClick: () => playInteraction(resolveSkinExtra(base, address())),
+        };
+      }),
       backItem(),
     ];
   }
@@ -967,8 +977,11 @@ export async function startPet() {
           setToolbarItems(mainItems());
           layout();
         }
-        if (before.address !== after.address && renderer.skin.ownerAddress && !ctl.busy && !dnd) {
-          bubble.show(`${after.address}，记住啦～`, { duration: 2500 });
+        if (before.address !== after.address) {
+          setToolbarItems(mainItems());
+          if (renderer.skin.ownerAddress && !ctl.busy && !dnd) {
+            bubble.show(`${after.address}，记住啦～`, { duration: 2500 });
+          }
         }
       }
       if (!prev.named && settings.named) {

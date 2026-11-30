@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skinPreferences, withSkinPreferences } from '../src/shared/skin-preferences';
+import { resolveIdleBehavior, resolveSkinExtra, skinPreferences, withSkinPreferences } from '../src/shared/skin-preferences';
 import { pick } from '../src/shared/lines';
 import { Controller } from '../src/pet/controller';
 import { IdleScheduler } from '../src/pet/idle';
 import { SpriteRenderer } from '../src/pet/sprite/renderer';
-import type { Settings, SkinInfo, SkinIdleBehavior } from '../src/shared/types';
+import type { Settings, SkinExtra, SkinInfo, SkinIdleBehavior } from '../src/shared/types';
 
 const settings = { skinPreferences: {}, name: '胖胖' } as Settings;
 const skin = {
@@ -35,6 +35,33 @@ test('台词替换包括哥哥/姐姐，空台词安全，名字不作为第二�
   assert.equal(pick(['{name}喜欢{address}'], '胖胖', '姐姐'), '胖胖喜欢姐姐');
   assert.equal(pick([], '胖胖'), '');
   assert.equal(pick(['{name}喜欢{address}'], '{address}', '姐姐'), '{address}喜欢姐姐');
+});
+
+const greet: SkinExtra = {
+  id: 'greet', label: '打招呼', icon: '/paw.png', action: 'wave_hi', bubble: ['基础台词'],
+  addressVariants: {
+    姐姐: { action: 'wave_hi', label: '和姐姐挥手', icon: '/wave.png', bubble: ['{address}好呀～'] },
+    哥哥: { action: 'high_five', label: '和哥哥击掌', icon: '/five.png', bubble: ['{address}，击个掌！'] },
+  },
+};
+
+test('称呼切换同时更新互动动作、图标、名称和台词，旧皮肤及基础配置不变', () => {
+  const sister = resolveSkinExtra(greet, '姐姐');
+  const brother = resolveSkinExtra(greet, '哥哥');
+  assert.equal(sister.action, 'wave_hi');
+  assert.equal(brother.action, 'high_five');
+  assert.equal(brother.label, '和哥哥击掌');
+  assert.equal(brother.icon, '/five.png');
+  assert.equal(pick(brother.bubble, '团子', '哥哥'), '哥哥，击个掌！');
+  assert.equal(greet.action, 'wave_hi');
+  assert.equal(greet.label, '打招呼');
+  assert.equal(resolveSkinExtra(greet, '你'), greet);
+  const noOverride = { ...greet, addressVariants: { 哥哥: { action: 'high_five', label: null, icon: null, bubble: [] } } };
+  assert.deepEqual(resolveSkinExtra(noOverride, '哥哥').bubble, []);
+  assert.equal(resolveSkinExtra(noOverride, '哥哥').label, '打招呼');
+  assert.equal(resolveSkinExtra(noOverride, '哥哥').icon, '/paw.png');
+  const old = { ...greet, addressVariants: undefined };
+  assert.equal(resolveSkinExtra(old, '哥哥'), old);
 });
 
 class Element {
@@ -132,6 +159,33 @@ test('随机互动在40–50秒的区间内触发，不会提前出现', (t) => 
   assert.equal(triggered, 0);
   t.mock.timers.tick(1);
   assert.equal(triggered, 1);
+  idle.stop();
+});
+
+test('随机互动实时读取称呼分支，哥哥不会触发姐姐专属的动作，并保留各动作冷却', (t) => {
+  browser(t);
+  t.mock.method(Math, 'random', () => 0);
+  let address = '姐姐';
+  const started: string[] = [];
+  const r = { has: (a: string) => ['wave_hi', 'high_five'].includes(a),
+    play: (a: string) => a === 'idle' ? null : 500, blink() {} } as any;
+  const ctl = new Controller(r);
+  const behavior: SkinIdleBehavior = { action: greet.action, bubble: greet.bubble,
+    weight: 1, cooldownMs: 180000, addressVariants: greet.addressVariants };
+  const idle = new IdleScheduler(ctl, () => r, () => [resolveIdleBehavior(behavior, address)],
+    (b) => started.push(b.action));
+  idle.start();
+  t.mock.timers.tick(40000);
+  assert.equal(ctl.currentAction, 'wave_hi');
+  t.mock.timers.tick(500);
+  address = '哥哥';
+  t.mock.timers.tick(39500);
+  assert.equal(ctl.currentAction, 'high_five');
+  t.mock.timers.tick(40000);
+  assert.deepEqual(started, ['wave_hi', 'high_five']);
+  address = '姐姐';
+  t.mock.timers.tick(40000);
+  assert.deepEqual(started, ['wave_hi', 'high_five']);
   idle.stop();
 });
 
