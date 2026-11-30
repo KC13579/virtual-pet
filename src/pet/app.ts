@@ -53,7 +53,8 @@ export async function startPet() {
         <div class="sign-text"></div>
         <div class="pet-hitbox hit"></div>
       </div>
-    </div>`;
+    </div>
+    <button class="dnd-dot" aria-label="结束免打扰" title="结束免打扰"></button>`;
   const stage = document.getElementById('stage')!;
   const slot = stage.querySelector<HTMLDivElement>('.pet-slot')!;
   const flip = stage.querySelector<HTMLDivElement>('.pet-flip')!;
@@ -79,6 +80,11 @@ export async function startPet() {
   let peekOut = false;
   let sleeping = false;
   let dragging = false;
+  /** 免打扰：桌宠完全隐藏，只剩托盘图标和系统通知 */
+  let dnd = false;
+  let exiting = false;
+  /** 缩成小圆点之前的窗口位置；null 表示没有在显示小圆点 */
+  let dotHome: { x: number; y: number } | null = null;
   let programmaticMove = false;
   let stageW = 340;
   let stageH = 330;
@@ -146,6 +152,7 @@ export async function startPet() {
   }
 
   async function applyWindowSize() {
+    if (dotHome) return; // 窗口正缩成小圆点，结束免打扰时再恢复大小
     await win.setSize(new LogicalSize(Math.ceil(stageW * settings.scale), Math.ceil(stageH * settings.scale)));
   }
 
@@ -330,6 +337,7 @@ export async function startPet() {
     items.push(
       { id: 'timer', label: '计时提醒', icon: ICONS.timer, onClick: () => api.openPanel('reminders') },
       { id: 'hide', label: '躲起来', icon: ICONS.hide, onClick: () => hidePet() },
+      { id: 'dnd', label: '免打扰', icon: ICONS.dnd, onClick: () => enterDnd() },
       { id: 'settings', label: '设置', icon: ICONS.settings, onClick: () => api.openPanel('settings') },
       { id: 'exit', label: '退出', icon: ICONS.exit, onClick: () => onExitClick() },
     );
@@ -419,7 +427,7 @@ export async function startPet() {
   }
 
   async function showToolbar() {
-    if (mode !== 'normal' || dragging) return;
+    if (mode !== 'normal' || dragging || dnd) return;
     const pos = await win.outerPosition();
     const size = await win.outerSize();
     const centerX = pos.x + size.width / 2;
@@ -453,7 +461,6 @@ export async function startPet() {
     doExit();
   }
 
-  let exiting = false;
   async function doExit() {
     if (exiting) return;
     exiting = true;
@@ -500,7 +507,7 @@ export async function startPet() {
   let dragEndTimer = 0;
 
   hitbox.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dnd) return;
     down = { x: e.screenX, y: e.screenY };
   });
   hitbox.addEventListener('pointermove', (e) => {
@@ -547,7 +554,7 @@ export async function startPet() {
     refreshArea();
   }
   win.onMoved(() => {
-    if (programmaticMove) return;
+    if (programmaticMove || dnd) return;
     if (!dragging) {
       leavePeekByDrag();
       dragging = true;
@@ -600,6 +607,7 @@ export async function startPet() {
     x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 
   on<{ x: number; y: number; inside: boolean }>('cursor', ({ x, y, inside }) => {
+    if (dnd) return;
     const pr = slot.getBoundingClientRect();
     const k = settings.scale;
     // 眼睛跟随
@@ -655,9 +663,16 @@ export async function startPet() {
   }
 
   const reminders = new ReminderService(async (title) => {
+    if (dnd) {
+      // 免打扰：桌宠不出现、不出声，只发系统通知
+      notify(`${settings.name}提醒你`, title);
+      return;
+    }
     audio.play('remind');
+    let shown = false;
     const visible = await win.isVisible();
-    if (mode === 'peek' || settings.alwaysNotify || !visible) notify(`${settings.name}提醒你`, title);
+    let notified = mode === 'peek' || settings.alwaysNotify || !visible;
+    if (notified) notify(`${settings.name}提醒你`, title);
     if (sleeping) setSleeping(false);
     let handle: ActionHandle;
     handle = ctl.request({
@@ -666,6 +681,7 @@ export async function startPet() {
       queueable: true,
       hold: true,
       onStart: () => {
+        shown = true;
         if (mode === 'peek') { peekOut = true; layout(); }
         hideToolbar();
         // 只有皮肤画了举牌动作时，才把文字写到牌子上
@@ -681,6 +697,12 @@ export async function startPet() {
         });
       },
       onEnd: () => {
+        // 还在排队、没来得及举牌就进入了免打扰：补发系统通知，不漏掉
+        if (dnd && !shown && !notified) {
+          notified = true;
+          notify(`${settings.name}提醒你`, title);
+        }
+        if (!shown) return;
         signText.classList.remove('show');
         bubble.hide();
         if (peekOut) { peekOut = false; layout(); }
@@ -695,7 +717,7 @@ export async function startPet() {
     await reminders.check();
     const changed = checkRoutine(pstate, settings, {
       meal: () => {
-        if (mode === 'peek') return;
+        if (mode === 'peek' || dnd) return;
         if (sleeping) setSleeping(false);
         ctl.request({
           action: 'eat_meal',
@@ -708,7 +730,7 @@ export async function startPet() {
         });
       },
       drink: () => {
-        if (mode === 'peek') return;
+        if (mode === 'peek' || dnd) return;
         if (sleeping) setSleeping(false);
         ctl.request({
           action: 'drink',
@@ -722,6 +744,10 @@ export async function startPet() {
       },
     });
     if (changed) savePetState(pstate);
+    if (dnd) {
+      refreshDot(); // 别的程序开关会让菜单栏图标重新排列
+      return;
+    }
 
     try {
       const idleSec = await api.idleSeconds();
@@ -740,7 +766,7 @@ export async function startPet() {
 
   function applyInputWatch() {
     for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
-    api.setInputWatch(!!(reactionFor('keyboard') || reactionFor('mouse')));
+    api.setInputWatch(!dnd && !!(reactionFor('keyboard') || reactionFor('mouse')));
   }
 
   function setInputLit(kind: InputKind, on: boolean) {
@@ -762,6 +788,7 @@ export async function startPet() {
   }
 
   on<Record<InputKind, boolean>>('input-activity', (st) => {
+    if (dnd) return;
     for (const kind of ['keyboard', 'mouse'] as const) {
       const r = reactionFor(kind);
       if (!r) continue;
@@ -774,6 +801,133 @@ export async function startPet() {
       }
     }
   });
+
+  // ---------- 免打扰 ----------
+  const trayName = navigator.userAgent.includes('Windows') ? '右下角托盘' : '菜单栏';
+  let dndRun = 0; // 每次开关加一，让还没播完的告别流程作废
+
+  function updateTooltip() {
+    api.setTrayTooltip(dnd ? `${settings.name}（免打扰中）` : settings.name);
+  }
+
+  /** 全部在程序层完成，不依赖皮肤：告别动作用标准的 wave_bye，皮肤没画时按原有规则代替 */
+  async function enterDnd() {
+    if (dnd || exiting) return;
+    const run = ++dndRun;
+    dnd = true;
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    hoverTimer = leaveTimer = 0;
+    if (dragging) endDrag();
+    down = null;
+    hideToolbar();
+    idle.stop();
+    setSleeping(false);
+    applyInputWatch();
+    api.setDnd(true);
+    updateTooltip();
+    if (mode === 'peek') { peekOut = true; layout(); }
+    ctl.request({ action: 'wave_bye', priority: PRIORITY.exit, hold: true });
+    const way = (await api.trayIconHidden()) ? '屏幕边上的小圆点' : `${trayName}的小猫图标`;
+    if (run !== dndRun) return;
+    bubble.show(pick(LINES.dnd, settings.name).replace('{way}', way), { sticky: true });
+    await sleep(2600);
+    if (run !== dndRun) return;
+    stage.classList.add('leaving');
+    await sleep(480);
+    if (run !== dndRun) return;
+    ctl.suspend();
+    bubble.hide();
+    stage.classList.add('dnd');
+    hidden = true;
+    refreshDot();
+  }
+
+  /** 窗口的显示 / 隐藏 / 小圆点一律排队执行，连续快速开关也不会互相覆盖 */
+  let hidden = false;
+  let windowJob: Promise<void> = Promise.resolve();
+  const dotEl = app.querySelector<HTMLButtonElement>('.dnd-dot')!;
+  dotEl.addEventListener('click', () => leaveDnd());
+
+  function refreshDot() {
+    const run = dndRun;
+    windowJob = windowJob.then(async () => {
+      if (!hidden || run !== dndRun) return;
+      const need = await api.trayIconHidden();
+      if (!hidden || run !== dndRun) return;
+      if (need && !dotHome) await showDot();
+      else if (!need) {
+        await win.hide();
+        await removeDot();
+      }
+    }).catch((e) => void api.log(`免打扰窗口：${e}`));
+  }
+
+  /** 把桌宠窗口缩成贴着屏幕边缘的小圆点，不用另开一个窗口 */
+  async function showDot() {
+    await win.hide();
+    const pos = await win.outerPosition();
+    const size = await win.outerSize();
+    const cx = pos.x + size.width / 2;
+    const m = await monitorFor(cx, pos.y + size.height / 2);
+    const a = m ? workArea(m) : await currentArea();
+    dotHome = { x: pos.x, y: pos.y };
+    const px = Math.round(24 * (await win.scaleFactor()));
+    await win.setSize(new LogicalSize(24, 24));
+    await win.setPosition(new PhysicalPosition(
+      cx < a.x + a.w / 2 ? a.x : a.x + a.w - px,
+      Math.round(clamp(pos.y + size.height / 2, a.y, a.y + a.h - px)),
+    ));
+    dotEl.classList.add('show');
+    await api.setClickThrough(false);
+    await win.show();
+  }
+
+  async function removeDot() {
+    if (!dotHome) return;
+    const home = dotHome;
+    dotHome = null;
+    dotEl.classList.remove('show');
+    await applyWindowSize();
+    await win.setPosition(new PhysicalPosition(home.x, home.y));
+  }
+
+  async function leaveDnd(quiet = false) {
+    if (!dnd) return;
+    const run = ++dndRun;
+    hidden = false;
+    programmaticMove = true; // 窗口恢复位置不算用户拖动
+    // 告别动作还没播完就结束时，也走一遍 suspend 收干净；要在 dnd 变回 false 之前，排队的提醒才会补发通知
+    ctl.suspend();
+    dnd = false;
+    bubble.hide();
+    peekOut = false;
+    ctl.resume();
+    api.setDnd(false);
+    updateTooltip();
+    const job = windowJob.then(() => restoreWindow(run));
+    windowJob = job.catch((e) => void api.log(`结束免打扰：${e}`));
+    await windowJob;
+    if (run !== dndRun) return;
+    applyInputWatch();
+    idle.start();
+    if (quiet || mode === 'peek') return;
+    ctl.request({ action: 'jump_back', priority: PRIORITY.interact + 5 });
+    bubble.show(pick(LINES.back, settings.name), { duration: 1800 });
+  }
+
+  async function restoreWindow(run: number) {
+    if (dotHome) await win.hide();
+    await removeDot();
+    stage.classList.remove('dnd', 'leaving');
+    layout();
+    // 隐藏期间可能拔掉了显示器，确认位置还在屏幕里
+    const pos = await win.outerPosition();
+    const size = await win.outerSize();
+    if (!(await monitorFor(pos.x + size.width / 2, pos.y + size.height / 2))) await placeInitially();
+    if (run === dndRun) await win.show();
+    setTimeout(() => { if (!dnd) programmaticMove = false; }, 300);
+  }
 
   // ---------- 设置变化 / 托盘 ----------
   async function swapSkin() {
@@ -796,7 +950,7 @@ export async function startPet() {
     if (key === 'settings') {
       const prev = settings;
       settings = await loadSettings();
-      api.setTrayTooltip(settings.name);
+      updateTooltip();
       if (prev.scale !== settings.scale) {
         layout();
         await applyWindowSize();
@@ -808,11 +962,12 @@ export async function startPet() {
         if (before.form !== after.form) {
           for (const kind of ['keyboard', 'mouse'] as const) setInputLit(kind, false);
           renderer.setForm(after.form);
+          if (dnd) renderer.pause();
           applyInputWatch();
           setToolbarItems(mainItems());
           layout();
         }
-        if (before.address !== after.address && renderer.skin.ownerAddress && !ctl.busy) {
+        if (before.address !== after.address && renderer.skin.ownerAddress && !ctl.busy && !dnd) {
           bubble.show(`${after.address}，记住啦～`, { duration: 2500 });
         }
       }
@@ -827,9 +982,14 @@ export async function startPet() {
 
   on<string>('tray', async (id) => {
     if (id === 'quit') {
-      if (await win.isVisible()) doExit();
+      if (!dnd && (await win.isVisible())) doExit();
       else api.quit();
+    } else if (id === 'dnd-on') {
+      enterDnd();
+    } else if (id === 'dnd-off') {
+      await leaveDnd();
     } else if (id === 'center') {
+      await leaveDnd(true);
       await win.show();
       if (mode === 'peek') { peekOut = false; setMode('normal'); pstate.hidden = null; }
       const size = await win.outerSize();
@@ -845,7 +1005,7 @@ export async function startPet() {
   await placeInitially();
   await refreshArea();
   await win.show();
-  api.setTrayTooltip(settings.name);
+  updateTooltip();
   idle.start();
   applyInputWatch();
   syncHits();

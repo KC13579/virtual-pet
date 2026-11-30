@@ -586,8 +586,10 @@ mod tests {
     }
 
     fn fixture(config: serde_json::Value) -> std::path::PathBuf {
+        // 用计数器区分：并行测试可能在同一微秒启动，时间戳会撞名
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("pet-skin-{}-{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         for name in ["idle", "blink", "keyboard_idle", "keyboard_blink", "typing", "mousing", "beg_snack"] {
             std::fs::create_dir_all(dir.join("actions").join(name)).unwrap();
             std::fs::write(dir.join("actions").join(name).join("001.svg"),

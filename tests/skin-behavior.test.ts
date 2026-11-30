@@ -148,3 +148,60 @@ test('换肤时单次动作的结束时间按新资源计算，提醒仍保持�
   assert.equal(ctl.currentAction,'pat_head');held.release();
   assert.equal(ctl.currentAction,'idle');
 });
+
+test('免打扰：正在播和排队的动作都收到结束通知，期间请求被丢弃，结束后恢复', async (t) => {
+  browser(t);
+  const r = fakeRenderer(), ctl = new Controller(r);
+  let paused = 0;
+  r.pause = () => paused++;
+  const ended: string[] = [];
+  ctl.request({ action: 'remind', priority: 80, hold: true, queueable: true, onEnd: () => ended.push('current') });
+  ctl.request({ action: 'eat_meal', priority: 60, queueable: true, onEnd: () => ended.push('queued') });
+  ctl.suspend();
+  assert.deepEqual(ended, ['current', 'queued']);
+  assert.equal(paused, 1);
+  assert.equal(ctl.busy, false);
+
+  const before = r.played.length;
+  let started = false;
+  ctl.request({ action: 'pat_head', priority: 100, onStart: () => (started = true), onEnd: () => ended.push('dropped') });
+  ctl.setBase('peek');
+  t.mock.timers.tick(60000);
+  await Promise.resolve();
+  assert.equal(started, false);
+  assert.equal(ended.at(-1), 'dropped');
+  assert.equal(r.played.length, before);
+
+  // 免打扰期间换皮肤：新皮肤也保持暂停
+  const next = fakeRenderer();
+  next.pause = () => paused++;
+  ctl.setRenderer(next);
+  assert.equal(paused, 2);
+  assert.deepEqual(next.played, []);
+
+  ctl.resume();
+  assert.deepEqual(next.played, ['peek']);
+  ctl.request({ action: 'pat_head', priority: 40 });
+  assert.equal(ctl.currentAction, 'pat_head');
+});
+
+test('免打扰：没有任何改动的皮肤也能暂停、停帧并恢复，形态不变', (t) => {
+  browser(t);
+  const r = new SpriteRenderer(skin, 'keyboard');
+  r.play('idle');
+  r.blink();
+  r.pause();
+  const frozen = src(r);
+  t.mock.timers.tick(60000);
+  assert.equal(src(r), frozen);
+  // 没有 wave_bye 的皮肤：告别动作按现有规则落到 idle
+  r.play('wave_bye');
+  assert.match(src(r), /keyboard_idle/);
+  r.pause();
+  r.play('idle');
+  assert.match(src(r), /keyboard_idle/);
+  const first = src(r);
+  t.mock.timers.tick(300);
+  assert.notEqual(src(r), first);
+  r.destroy();
+});
