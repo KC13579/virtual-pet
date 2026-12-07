@@ -58,6 +58,8 @@ export interface SkinActionInfo {
   sheetFrames: number;
   fps: number | null;
   loop: boolean | null;
+  /** 循环动作首次完整播放后，从第几帧（从 1 开始）开始重复；省略时整段循环 */
+  loopFrom?: number | null;
   /** 待机变体被随机选中的权重（默认 1） */
   weight: number | null;
 }

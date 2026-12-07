@@ -109,6 +109,19 @@ test('双形态待机、眨眼映射和输入监听，副动作结束后恢复�
   r.destroy();
 });
 
+test('loopFrom：循环动作第一遍完整播放，之后只重复后半段', (t) => {
+  browser(t);
+  const r = new SpriteRenderer({ ...skin, actions: { ...skin.actions, sleep: {
+    frames: ['/sleep/1.png', '/sleep/2.png', '/sleep/3.png', '/sleep/4.png'], fps: 4, loop: true, loopFrom: 3, sheet: null,
+  } } } as unknown as SkinInfo, 'companion');
+  assert.equal(r.play('sleep'), null);
+  assert.match(src(r), /sleep\/1.png/);
+  const seen: string[] = [];
+  for (let k = 0; k < 7; k++) { t.mock.timers.tick(250); seen.push(src(r).replace(/\D/g, '')); }
+  assert.deepEqual(seen, ['2', '3', '4', '3', '4', '3', '4']);
+  r.destroy();
+});
+
 test('眨眼期间切换形态或销毁，不会被旧定时器复活', (t) => {
   browser(t);
   const r = new SpriteRenderer(skin, 'keyboard');

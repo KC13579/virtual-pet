@@ -25,6 +25,8 @@ pub struct ActionInfo {
     pub fps: Option<f64>,
     #[serde(rename = "loop")]
     pub looping: Option<bool>,
+    /// 循环动作首次完整播放后，从第几帧（从 1 开始）开始重复
+    pub loop_from: Option<u32>,
     /// 待机变体被随机选中的权重
     pub weight: Option<f64>,
 }
@@ -565,6 +567,14 @@ pub fn load(dir: &Path) -> SkinInfo {
         }
     }
 
+    for (name, action) in &mut s.actions {
+        let Some(raw) = cfg.get(name).and_then(|c| c.get("loopFrom")) else { continue; };
+        let count = if action.sheet.is_some() { action.sheet_frames as u64 } else { action.frames.len() as u64 };
+        match raw.as_u64().filter(|n| (1..=count).contains(n)) {
+            Some(n) => action.loop_from = Some(n as u32),
+            None => s.warnings.push(format!("动作 {name} 的 loopFrom 必须是 1–{count} 的整数（帧序号从 1 开始）；已忽略")),
+        }
+    }
     if !s.actions.contains_key("idle") {
         s.errors.insert(0, "找不到必需的动作 idle（需要 actions/idle/ 文件夹，至少放 1 张图）".into());
     }
@@ -708,6 +718,25 @@ mod tests {
         let parent=dir.parent().unwrap().to_path_buf();
         let unique=scan(&[parent.clone(),parent]);
         assert_eq!(unique.iter().filter(|s| s.preference_key=="same_cat").count(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn loop_from_is_validated() {
+        let dir=fixture(serde_json::json!({"actions":{
+            "idle":{"loopFrom":1},
+            "keyboard_idle":{"loopFrom":3},
+            "typing":{"loopFrom":0},
+            "mousing":{"loopFrom":"2"}
+        }}));
+        let s=load(&dir);
+        assert_eq!(s.actions["idle"].loop_from,Some(1));
+        for name in ["keyboard_idle","typing","mousing"] {
+            assert!(s.actions[name].loop_from.is_none());
+            assert!(s.warnings.iter().any(|w|w.contains(name)&&w.contains("loopFrom")));
+        }
+        let json=serde_json::to_value(&s).unwrap();
+        assert_eq!(json["actions"]["idle"]["loopFrom"],1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

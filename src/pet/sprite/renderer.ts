@@ -173,6 +173,9 @@ export class SpriteRenderer implements PetRenderer {
     const loop = a === 'idle' || (info.loop ?? LOOPING.has(a as ActionName));
     const n = info.sheet ? info.sheetFrames : info.frames.length;
     const isIdle = a === 'idle' && this.idleKeys().length > 1;
+    // loopFrom：第一遍完整播放，之后只重复从该帧到最后一帧（例如入睡只发生一次，之后只循环呼吸）
+    const from = info.loopFrom;
+    const loopStart = Number.isInteger(from) && from! >= 1 && from! <= n ? from! - 1 : 0;
     let i = 0;
 
     let show: () => void;
@@ -206,7 +209,7 @@ export class SpriteRenderer implements PetRenderer {
           this.playKey(this.pickIdle(), 'idle');
           return;
         }
-        i = loop ? next % n : Math.min(next, n - 1);
+        i = loop ? (next < n ? next : loopStart) : Math.min(next, n - 1);
         show();
         if (!loop && next >= n - 1) clearInterval(this.timer);
       }, 1000 / fps);

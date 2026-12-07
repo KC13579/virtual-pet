@@ -242,6 +242,7 @@ actions/
 | `actions.<动作名>.fps` | | 这个动作的播放速度，不填时用第 3 节的建议值 |
 | `actions.<动作名>.sheet` / `frames` | | 如果这个动作用的是横向精灵图，填 `"sheet": true` 和帧数 |
 | `actions.<动作名>.loop` | | 强制设置是否循环，一般不需要填 |
+| `actions.<动作名>.loopFrom` | | 循环动作第一遍从第 1 帧完整播放，之后只在第 N 帧到最后一帧之间循环（帧序号从 1 开始）。适合入睡、探出头、被拎起这类开头只发生一次的动作，例如 `"sleep": { "loop": true, "loopFrom": 3 }` |
 | `actions.<待机变体>.weight` | | 只对 `idle` / `idle_xxx` 有效：随机挑选待机动作时的权重，默认 1 |
 | `interactions` | | 专属互动按钮列表，见第 6 节 |
 | `snacks` | | 额外零食按钮列表，见第 6 节 |
